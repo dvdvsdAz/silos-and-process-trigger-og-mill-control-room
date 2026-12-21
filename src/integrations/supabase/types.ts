@@ -2214,6 +2214,7 @@ export type Database = {
           name: string
           needs_cooking: boolean
           process_key: string
+          route: NonNullable<Json>
           sort_order: number
           updated_at: string
           updated_by: string | null
@@ -2227,6 +2228,7 @@ export type Database = {
           name: string
           needs_cooking?: boolean
           process_key: string
+          route?: NonNullable<Json>
           sort_order?: number
           updated_at?: string
           updated_by?: string | null
@@ -2239,6 +2241,7 @@ export type Database = {
           name?: string
           needs_cooking?: boolean
           process_key?: string
+          route?: NonNullable<Json>
           sort_order?: number
           updated_at?: string
           updated_by?: string | null
