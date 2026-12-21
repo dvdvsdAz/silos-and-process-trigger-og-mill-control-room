@@ -23,6 +23,10 @@ import { Switch } from "@/components/ui/switch";
 import {
   PROCESS_LIMIT,
   PROCESS_NAME_MAX,
+  PROCESS_STEPS,
+  ROUTE_LIMIT,
+  STEP_EQUIPMENT,
+  type ProcessStep,
   addProcess,
   canSwitchOff,
   renameProcess,
@@ -202,6 +206,7 @@ type ProcessChange = {
   aliases?: string[];
   is_active?: boolean;
   sort_order?: number;
+  route?: ProcessStep[];
 };
 
 function ProcessesCard() {
@@ -284,7 +289,7 @@ function ProcessesCard() {
       </h2>
       <p className="mb-3 text-sm text-muted-foreground">
         {t(
-          "The kinds of rice your mill makes. These names and this order are used in every process list and tab. Renaming keeps earlier records; switching one off hides it from new entries.",
+          "The kinds of rice your mill makes. These names and this order are used in every process list and tab. Renaming keeps earlier records; switching one off hides it from new entries. A planned route is optional: it only shows a notice and never stops a batch.",
         )}
       </p>
       <Card className="p-4">
@@ -435,6 +440,67 @@ function ProcessRow({
           />
           {t("In use")}
         </label>
+      </div>
+      <div className="mt-3 border-t border-border pt-3 text-sm">
+        <div className="font-medium">
+          {t("Planned route")}{" "}
+          <span className="font-normal text-muted-foreground">({t("optional")})</span>
+        </div>
+        <p className="text-muted-foreground">
+          {process.route.length === 0
+            ? t("No route set. Batches of this process go anywhere without a notice.")
+            : t("Going off this route shows a notice. The batch can still go ahead.")}
+        </p>
+        {process.route.length > 0 && (
+          <ol className="mt-2 flex flex-wrap items-center gap-1.5" aria-label={`${t("Planned route")}: ${process.name}`}>
+            {process.route.map((step, index) => (
+              <li
+                key={`${step}-${index}`}
+                className="flex items-center gap-1 rounded-full border border-border bg-muted py-0.5 pl-2.5 pr-1"
+              >
+                <span>
+                  {index + 1}. {t(STEP_EQUIPMENT[step])}
+                </span>
+                <button
+                  type="button"
+                  className="rounded-full p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  aria-label={`${t("Remove step")} ${index + 1}: ${process.name}`}
+                  disabled={busy}
+                  onClick={() => onChange({ route: process.route.filter((_, at) => at !== index) })}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {PROCESS_STEPS.map((step) => (
+            <Button
+              key={step}
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`${t("Add step")} ${t(STEP_EQUIPMENT[step])}: ${process.name}`}
+              disabled={busy || process.route.length >= ROUTE_LIMIT}
+              onClick={() => onChange({ route: [...process.route, step] })}
+            >
+              + {t(STEP_EQUIPMENT[step])}
+            </Button>
+          ))}
+          {process.route.length > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={`${t("Clear route")}: ${process.name}`}
+              disabled={busy}
+              onClick={() => onChange({ route: [] })}
+            >
+              {t("Clear route")}
+            </Button>
+          )}
+        </div>
       </div>
     </li>
   );

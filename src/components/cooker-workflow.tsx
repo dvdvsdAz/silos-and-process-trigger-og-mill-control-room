@@ -28,6 +28,8 @@ import {
   type StorageRecentActivity,
 } from "@/lib/storage-recent-activity";
 import { qtl, sentenceCaseProcess } from "@/lib/format";
+import { RouteNotice } from "@/components/route-notice";
+import { useRouteNotices } from "@/lib/use-route-notices";
 import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
 import { toast } from "sonner";
@@ -1700,6 +1702,11 @@ export function CookerWorkflow({
         sourceBatchesForSilo(siloId).map((item: any) => ({ ...item, sourceSiloId: siloId })),
       ),
     [batches, driedBatches, dryerUnloadEvents, sourceSiloIds],
+  );
+  // A heads-up when this machine is not the next step in the process's planned route. Never a block.
+  const routeNotices = useRouteNotices(
+    selectedSourceBatches.map((item: any) => ({ batchId: sourceBatchId(item), process: item.process })),
+    equipment === "boiler" ? "boil" : "steam",
   );
   const selectedCurrentSourceBatches = useMemo(() => {
     const latestBySilo = new Map<string, any>();
@@ -4367,12 +4374,15 @@ export function CookerWorkflow({
             </div>
             <div>Destination total: {qtl(issueDestinationTotal)}</div>
             <div>Process: {sentenceCaseProcess(selectedSourceBatches[0]?.process)}</div>
+            <RouteNotice messages={routeNotices} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmOpen(false)}>
               Cancel
             </Button>
-            <Button className="thumb-bar" onClick={() => void issue()}>Confirm Issue</Button>
+            <Button className="thumb-bar" onClick={() => void issue()}>
+              {routeNotices.length > 0 ? "Issue anyway" : "Confirm Issue"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

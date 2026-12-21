@@ -7,6 +7,7 @@ import {
   processKey,
   processLabel,
   routeNotice,
+  routeProgress,
   processOptions,
   renameProcess,
   setProcesses,
@@ -75,5 +76,15 @@ describe("mill processes", () => {
       planned: 1,
     });
     expect(routeNotice([...route], ["dry"], "steam")).toEqual({ kind: "out-of-order", expected: "boil" });
+  });
+
+  it("marks only the steps outside the plan when comparing planned with done", () => {
+    expect(routeProgress(["dry", "boil", "steam", "dry"], ["dry", "boil", "steam", "steam", "dry"])).toEqual([
+      { step: "dry", extra: false },
+      { step: "boil", extra: false },
+      { step: "steam", extra: false },
+      { step: "steam", extra: true },
+      { step: "dry", extra: false },
+    ]);
   });
 });

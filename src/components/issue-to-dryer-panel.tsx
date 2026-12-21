@@ -20,6 +20,8 @@ import { QuickFillChips } from "@/components/quick-fill-chips";
 import { matchSourceQuantity } from "@/lib/quick-fill";
 import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
+import { RouteNotice } from "@/components/route-notice";
+import { useRouteNotices } from "@/lib/use-route-notices";
 import { qtl, sentenceCaseProcess, ton } from "@/lib/format";
 import { toast } from "sonner";
 import { useLanguage } from "@/lib/language";
@@ -414,6 +416,15 @@ export function IssueToDryerPanel() {
   const selectedLots = Array.from(
     new Set(selectedSiloInventory.map((entry: any) => entry.lotNumber).filter(Boolean)),
   );
+  // A heads-up when drying is not the next step in the process's planned route. Never a block.
+  const routeNotices = useRouteNotices(
+    selectedSiloInventory.map((entry: any) => ({
+      batchId: entry.sourceBatchId || entry.batchId || null,
+      process: entry.processStage,
+    })),
+    "dry",
+  );
+  const [routeConfirmOpen, setRouteConfirmOpen] = useState(false);
 
   const toggle = (items: Selection[], setItems: (items: Selection[]) => void, item: any) => {
     if (!isStorageLocationHolding(item.activity_status, item.drying_status)) return;
@@ -1004,10 +1015,15 @@ export function IssueToDryerPanel() {
               {quantitiesMatch ? t("Quantities match") : t("Quantities must match")}
             </div>
           </div>
+          {routeNotices.length > 0 && (
+            <div className="mt-4">
+              <RouteNotice messages={routeNotices} />
+            </div>
+          )}
           <Button
             className="mt-4 w-full thumb-bar"
             disabled={!quantitiesMatch || issue.isPending || !eventsLoaded || !issuedBatchesLoaded}
-            onClick={() => issue.mutate()}
+            onClick={() => (routeNotices.length > 0 ? setRouteConfirmOpen(true) : issue.mutate())}
           >
             {issue.isPending ? t("Issuing…") : t("ISSUE TO DRYER")}
           </Button>
@@ -1032,6 +1048,28 @@ export function IssueToDryerPanel() {
           </Card>
         )}
       </TabsContent>
+      <Dialog open={routeConfirmOpen} onOpenChange={setRouteConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Issue to Dryer?")}</DialogTitle>
+          </DialogHeader>
+          <RouteNotice messages={routeNotices} />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRouteConfirmOpen(false)}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              className="thumb-bar"
+              onClick={() => {
+                setRouteConfirmOpen(false);
+                issue.mutate();
+              }}
+            >
+              {t("Issue anyway")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={Boolean(analysisBatch)}
         onOpenChange={(open) => !open && setAnalysisBatch(null)}

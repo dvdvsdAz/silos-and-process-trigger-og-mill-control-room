@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { fmtDateTime, formatDurationHHMMSS, qtl, sentenceCaseProcess } from "@/lib/format";
+import { STEP_EQUIPMENT, doneSteps, processRoute, routeProgress } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 
 type HistoryRun = {
   run_number: number | null;
@@ -107,6 +109,7 @@ export function BatchHistory({
   title?: string;
   className?: string;
 }) {
+  useProcesses();
   const { data: stages = [] } = useQuery({
     queryKey: ["batch-history", batchId],
     enabled: Boolean(batchId),
@@ -133,7 +136,10 @@ export function BatchHistory({
   const shown = stages.filter((stage) => includeCurrent || stage.depth > 0);
   const totalSeconds =
     Number(totals?.dry_seconds || 0) + Number(totals?.boil_seconds || 0) + Number(totals?.steam_seconds || 0);
-  if (shown.length === 0 && !(showTotals && totalSeconds > 0)) return null;
+  // Planned versus done, only for a process the mill gave a planned route.
+  const route = processRoute(stages.find((stage) => stage.process)?.process);
+  const progress = route.length > 0 ? routeProgress(route, doneSteps(stages)) : [];
+  if (shown.length === 0 && !(showTotals && totalSeconds > 0) && progress.length === 0) return null;
 
   return (
     <div className={`rounded-md border border-slate-200 bg-white/80 p-2 text-[11px] ${className}`}>
@@ -146,6 +152,26 @@ export function BatchHistory({
           Dry {formatDurationHHMMSS(Number(totals.dry_seconds || 0))} • Boil{" "}
           {formatDurationHHMMSS(Number(totals.boil_seconds || 0))} • Steam{" "}
           {formatDurationHHMMSS(Number(totals.steam_seconds || 0))}
+        </div>
+      )}
+      {route.length > 0 && (
+        <div className="mt-1">
+          <div>
+            <span className="text-muted-foreground">Planned route:</span>{" "}
+            {route.map((step) => STEP_EQUIPMENT[step]).join(" → ")}
+          </div>
+          <div>
+            <span className="text-muted-foreground">Done so far:</span>{" "}
+            {progress.length === 0
+              ? "Nothing yet"
+              : progress.map((item, index) => (
+                  <span key={index}>
+                    {index > 0 ? " → " : ""}
+                    {STEP_EQUIPMENT[item.step]}
+                    {item.extra && <span className="font-semibold text-amber-700"> (not in plan)</span>}
+                  </span>
+                ))}
+          </div>
         </div>
       )}
       {shown.length === 0 ? (
