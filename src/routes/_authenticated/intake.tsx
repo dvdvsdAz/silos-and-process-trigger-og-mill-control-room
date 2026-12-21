@@ -576,8 +576,10 @@ function Intake() {
     },
   });
 
-  const { data: pendingIntakes = [] } = useQuery({
+  const { data: pendingIntakes = [], isSuccess: pendingIntakesLoaded } = useQuery({
     queryKey: ["pending-unloads"],
+    // Another login may start or finish an unload at any time.
+    refetchInterval: 5000,
     queryFn: async () => {
       // Consider an intake pending if net_quantity_qtl is 0 or NULL (not yet completed)
       const res = await supabase
@@ -588,14 +590,33 @@ function Intake() {
         .gt("gross_weight_qtl", 0)
         .is("unload_completed_at", null)
         .order("created_at", { ascending: false });
-      if (res.error) {
-        console.error("pending-unloads query error:", res.error);
-        return [];
-      }
-      console.debug("pending-unloads data:", res.data);
+      // Throwing keeps the last good list on screen instead of showing an empty one.
+      if (res.error) throw res.error;
       return res.data ?? [];
     },
   });
+  // The open unload follows the mill's record, so a step taken on another device shows here too.
+  useEffect(() => {
+    if (!pendingIntakesLoaded || !openUnloadId) return;
+    const live = (pendingIntakes as any[]).find((item) => item.id === openUnloadId);
+    if (!live) {
+      // Finished on another device.
+      setPendingComplete(null);
+      return;
+    }
+    setPendingComplete((prev: any) => {
+      if (!prev || prev.id !== live.id) return prev;
+      const next = {
+        ...prev,
+        ...live,
+        paddy_batches: { ...(prev.paddy_batches || {}), ...(live.paddy_batches || {}) },
+        // A list read that began just before this device pressed Start must not undo it.
+        unload_started_at: live.unload_started_at || prev.unload_started_at,
+      };
+      return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingIntakes, pendingIntakesLoaded, openUnloadId]);
 
   const { data: lotRows = [] } = useQuery({
     queryKey: ["suggested-lots", pendingComplete?.id],
