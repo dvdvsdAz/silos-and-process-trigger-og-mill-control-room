@@ -11,7 +11,7 @@
     {
       "capability": "schema",
       "source": "224 files in supabase/migrations plus root-level SQL applied by hand",
-      "outcome": "Applied to this project's Lovable Cloud database from the repository SQL in 16 steps. Pieces missing from the repository were rebuilt from how the app uses them: is_staff, owner_exists, batch_history, batch_process_summary and dryer_holding_entries.transferred_at. Every table, column and database action in the repository's type list now exists, except uploaded_rows_archive, which no screen uses and whose definition is not in the repository.",
+      "outcome": "Applied to this project's Lovable Cloud database from the repository SQL in 16 steps. Pieces missing from the repository were rebuilt from how the app uses them: is_staff, owner_exists, batch_history, batch_process_summary and dryer_holding_entries.transferred_at. Every table, column and database action in the repository's type list now exists, including uploaded_rows_archive, which was added afterwards at the user's request from the repository type list (no screen uses it).",
       "status": "verified",
       "next_action": ""
     },
