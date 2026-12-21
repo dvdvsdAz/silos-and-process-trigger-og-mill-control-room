@@ -15,6 +15,13 @@
       "when": 1797849719187,
       "tag": "0001_issue_to_production_uses_issued_quantity",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797852711572,
+      "tag": "0002_intake_drafts_allow_shared_key",
+      "breakpoints": true
     }
   ]
 }

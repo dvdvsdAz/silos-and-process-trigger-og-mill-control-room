@@ -1,0 +1,2 @@
+ALTER TABLE public.intake_drafts DROP CONSTRAINT intake_drafts_draft_key_check;
+ALTER TABLE public.intake_drafts ADD CONSTRAINT intake_drafts_draft_key_check CHECK (draft_key = 'new:mill' OR draft_key ~ '^(new|unload):[0-9a-f-]{36}$');
