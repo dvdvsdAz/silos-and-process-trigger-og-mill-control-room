@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { fmtDateTime, formatDurationHHMMSS, qtl, sentenceCaseProcess } from "@/lib/format";
-import { STEP_EQUIPMENT, doneSteps, processRoute, routeProgress } from "@/lib/processes";
+import { STEP_EQUIPMENT, doneRuns, minutesText, planText, processPlan, routeReview, stepTimeText } from "@/lib/processes";
 import { useProcesses } from "@/lib/use-processes";
 
 type HistoryRun = {
@@ -137,8 +137,9 @@ export function BatchHistory({
   const totalSeconds =
     Number(totals?.dry_seconds || 0) + Number(totals?.boil_seconds || 0) + Number(totals?.steam_seconds || 0);
   // Planned versus done, only for a process the mill gave a planned route.
-  const route = processRoute(stages.find((stage) => stage.process)?.process);
-  const progress = route.length > 0 ? routeProgress(route, doneSteps(stages)) : [];
+  const plan = processPlan(stages.find((stage) => stage.process)?.process);
+  const route = plan.route;
+  const progress = route.length > 0 ? routeReview(plan, doneRuns(stages)) : [];
   if (shown.length === 0 && !(showTotals && totalSeconds > 0) && progress.length === 0) return null;
 
   return (
@@ -158,7 +159,10 @@ export function BatchHistory({
         <div className="mt-1">
           <div>
             <span className="text-muted-foreground">Planned route:</span>{" "}
-            {route.map((step) => STEP_EQUIPMENT[step]).join(" → ")}
+            {planText(plan)}
+            {plan.firstDryOptional && route[0] !== "dry" && (
+              <span className="text-muted-foreground"> · a drying first is optional</span>
+            )}
           </div>
           <div>
             <span className="text-muted-foreground">Done so far:</span>{" "}
@@ -168,7 +172,14 @@ export function BatchHistory({
                   <span key={index}>
                     {index > 0 ? " → " : ""}
                     {STEP_EQUIPMENT[item.step]}
+                    {item.firstDry && <span className="text-muted-foreground"> (optional first drying)</span>}
                     {item.extra && <span className="font-semibold text-amber-700"> (not in plan)</span>}
+                    {item.offTime && item.planned && (
+                      <span className="font-semibold text-amber-700">
+                        {" "}
+                        ({minutesText(item.seconds / 60)}, plan {stepTimeText(item.planned)})
+                      </span>
+                    )}
                   </span>
                 ))}
           </div>

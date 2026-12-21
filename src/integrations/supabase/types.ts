@@ -2252,12 +2252,14 @@ export type Database = {
         Row: {
           aliases: string[]
           created_at: string
+          first_dry_optional: boolean
           id: string
           is_active: boolean
           name: string
           needs_cooking: boolean
           process_key: string
           route: NonNullable<Json>
+          route_times: NonNullable<Json>
           sort_order: number
           updated_at: string
           updated_by: string | null
@@ -2266,12 +2268,14 @@ export type Database = {
         Insert: {
           aliases?: string[]
           created_at?: string
+          first_dry_optional?: boolean
           id?: string
           is_active?: boolean
           name: string
           needs_cooking?: boolean
           process_key: string
           route?: NonNullable<Json>
+          route_times?: NonNullable<Json>
           sort_order?: number
           updated_at?: string
           updated_by?: string | null
@@ -2279,12 +2283,14 @@ export type Database = {
         Update: {
           aliases?: string[]
           created_at?: string
+          first_dry_optional?: boolean
           id?: string
           is_active?: boolean
           name?: string
           needs_cooking?: boolean
           process_key?: string
           route?: NonNullable<Json>
+          route_times?: NonNullable<Json>
           sort_order?: number
           updated_at?: string
           updated_by?: string | null

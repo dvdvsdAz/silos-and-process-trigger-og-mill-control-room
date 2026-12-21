@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ArrowDown, ArrowUp, Lock, Trash2, X } from "lucide-react";
@@ -39,7 +39,11 @@ import {
   PROCESS_STEPS,
   ROUTE_LIMIT,
   STEP_EQUIPMENT,
+  STEP_TIME_MAX,
+  stepTime,
+  stepTimeText,
   type ProcessStep,
+  type StepTime,
   addProcess,
   PROCESS_LOCKED,
   canSwitchOff,
@@ -511,7 +515,86 @@ type ProcessChange = {
   is_active?: boolean;
   sort_order?: number;
   route?: ProcessStep[];
+  route_times?: Array<StepTime | null>;
+  first_dry_optional?: boolean;
 };
+
+/**
+ * The planned time and allowed difference for one step of a route, both optional and
+ * saved together when the row is left or Enter is pressed. An empty time means the step has no planned time.
+ */
+function StepTimeRow({
+  label,
+  name,
+  time,
+  disabled,
+  onSave,
+}: {
+  label: string;
+  name: string;
+  time: StepTime | null;
+  disabled: boolean;
+  onSave: (time: StepTime | null) => void;
+}) {
+  const { t } = useLanguage();
+  const [minutes, setMinutes] = useState(time ? String(time.minutes) : "");
+  const [tolerance, setTolerance] = useState(time ? String(time.tolerance) : "");
+  const savedMinutes = time?.minutes ?? null;
+  const savedTolerance = time?.tolerance ?? null;
+  // Follow the saved time when it changes, such as after a step is removed.
+  useEffect(() => {
+    setMinutes(savedMinutes === null ? "" : String(savedMinutes));
+    setTolerance(savedTolerance === null ? "" : String(savedTolerance));
+  }, [savedMinutes, savedTolerance]);
+  function commit() {
+    const next = stepTime(minutes, tolerance);
+    setMinutes(next ? String(next.minutes) : "");
+    setTolerance(next ? String(next.tolerance) : "");
+    if ((next?.minutes ?? null) !== (time?.minutes ?? null) || (next?.tolerance ?? null) !== (time?.tolerance ?? null))
+      onSave(next);
+  }
+  const field = {
+    type: "number" as const,
+    inputMode: "numeric" as const,
+    step: 1,
+    max: STEP_TIME_MAX,
+    className: "w-24",
+    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Enter") commit();
+    },
+  };
+  return (
+    <li
+      className="flex flex-wrap items-center gap-x-2 gap-y-1"
+      // Saved when both fields are left, so the time and its difference go together.
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) commit();
+      }}
+    >
+      <span className="w-28 shrink-0 font-medium">{label}</span>
+      <Input
+        {...field}
+        min={1}
+        aria-label={`${t("Planned minutes")}: ${name}`}
+        placeholder={t("No time")}
+        value={minutes}
+        disabled={disabled}
+        onChange={(event) => setMinutes(event.target.value)}
+      />
+      <span className="text-muted-foreground">{t("min, give or take")}</span>
+      <Input
+        {...field}
+        min={0}
+        aria-label={`${t("Allowed difference in minutes")}: ${name}`}
+        placeholder="0"
+        value={tolerance}
+        disabled={disabled || !minutes.trim()}
+        onChange={(event) => setTolerance(event.target.value)}
+      />
+      <span className="text-muted-foreground">{t("min")}</span>
+    </li>
+  );
+}
 
 function ProcessesCard() {
   const { t } = useLanguage();
@@ -543,6 +626,8 @@ function ProcessesCard() {
             is_active: process.active,
             aliases: process.aliases,
             route: process.route,
+            route_times: process.routeTimes,
+            first_dry_optional: process.firstDryOptional,
           })),
         );
         if (seedFailure) throw seedFailure;
@@ -630,7 +715,7 @@ function ProcessesCard() {
       </h2>
       <p className="mb-3 text-sm text-muted-foreground">
         {t(
-          "The kinds of rice your mill makes. These names and this order are used in every process list and tab. Once anything is recorded against a process its name is fixed and it cannot be deleted; switching it off hides it from new entries while its records stay visible everywhere. A planned route is optional: it only shows a notice and never stops a batch.",
+          "The kinds of rice your mill makes. These names and this order are used in every process list and tab. Once anything is recorded against a process its name is fixed and it cannot be deleted; switching it off hides it from new entries while its records stay visible everywhere. A planned route, its times and the first drying are all optional: they only show a notice and never stop a batch.",
         )}
       </p>
       <Card className="p-4">
@@ -866,13 +951,19 @@ function ProcessRow({
               >
                 <span>
                   {index + 1}. {t(STEP_EQUIPMENT[step])}
+                  {process.routeTimes[index] ? ` (${stepTimeText(process.routeTimes[index] as StepTime)})` : ""}
                 </span>
                 <button
                   type="button"
                   className="rounded-full p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-50"
                   aria-label={`${t("Remove step")} ${index + 1}: ${process.name}`}
                   disabled={busy}
-                  onClick={() => onChange({ route: process.route.filter((_, at) => at !== index) })}
+                  onClick={() =>
+                    onChange({
+                      route: process.route.filter((_, at) => at !== index),
+                      route_times: process.routeTimes.filter((_, at) => at !== index),
+                    })
+                  }
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -889,7 +980,9 @@ function ProcessRow({
               size="sm"
               aria-label={`${t("Add step")} ${t(STEP_EQUIPMENT[step])}: ${process.name}`}
               disabled={busy || process.route.length >= ROUTE_LIMIT}
-              onClick={() => onChange({ route: [...process.route, step] })}
+              onClick={() =>
+                onChange({ route: [...process.route, step], route_times: [...process.routeTimes, null] })
+              }
             >
               + {t(STEP_EQUIPMENT[step])}
             </Button>
@@ -901,12 +994,65 @@ function ProcessRow({
               size="sm"
               aria-label={`${t("Clear route")}: ${process.name}`}
               disabled={busy}
-              onClick={() => onChange({ route: [] })}
+              onClick={() => onChange({ route: [], route_times: [] })}
             >
               {t("Clear route")}
             </Button>
           )}
         </div>
+        {process.route.length > 0 && (
+          <>
+            <div className="mt-4 font-medium">
+              {t("Time for each step")}{" "}
+              <span className="font-normal text-muted-foreground">({t("optional")})</span>
+            </div>
+            <p className="text-muted-foreground">
+              {t(
+                "Leave the time empty for a step that has none. A step that ran shorter or longer than its time by more than the allowed difference shows a notice.",
+              )}
+            </p>
+            <ol className="mt-2 grid gap-2" aria-label={`${t("Time for each step")}: ${process.name}`}>
+              {process.route.map((step, index) => {
+                const time = process.routeTimes[index] ?? null;
+                return (
+                  <StepTimeRow
+                    key={`${step}-${index}`}
+                    label={`${index + 1}. ${t(STEP_EQUIPMENT[step])}`}
+                    name={`${t("step")} ${index + 1}, ${process.name}`}
+                    time={time}
+                    disabled={busy}
+                    onSave={(next) =>
+                      onChange({
+                        route_times: process.route.map((_, at) =>
+                          at === index ? next : (process.routeTimes[at] ?? null),
+                        ),
+                      })
+                    }
+                  />
+                );
+              })}
+            </ol>
+            <label className="mt-4 flex items-start gap-2">
+              <Switch
+                className="mt-0.5"
+                aria-label={`${t("A drying before the route is optional")}: ${process.name}`}
+                checked={process.firstDryOptional && process.route[0] !== "dry"}
+                disabled={busy || process.route[0] === "dry"}
+                onCheckedChange={(checked) => onChange({ first_dry_optional: checked })}
+              />
+              <span>
+                <span className="font-medium">{t("A drying before the route is optional")}</span>
+                <span className="block text-muted-foreground">
+                  {process.route[0] === "dry"
+                    ? t("This route already starts with the Dryer.")
+                    : t(
+                        "When on, drying the paddy before the route starts shows no notice and is not counted as one of the route's steps.",
+                      )}
+                </span>
+              </span>
+            </label>
+          </>
+        )}
       </div>
     </li>
   );

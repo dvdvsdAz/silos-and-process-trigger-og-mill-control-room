@@ -15,7 +15,12 @@ export function useRouteNotices(sources: RouteSource[], next: ProcessStep): stri
     .map((source) => `${source.batchId ?? ""}|${String(source.process ?? "")}`)
     .sort()
     .join(",");
-  const routeKey = processes.map((process) => `${process.key}:${process.route.join(">")}`).join(",");
+  const routeKey = processes
+    .map(
+      (process) =>
+        `${process.key}:${process.route.join(">")}:${JSON.stringify(process.routeTimes)}:${process.firstDryOptional}`,
+    )
+    .join(",");
   const { data } = useQuery({
     queryKey: ["route-notices", next, sourceKey, routeKey],
     enabled: planned.length > 0,
