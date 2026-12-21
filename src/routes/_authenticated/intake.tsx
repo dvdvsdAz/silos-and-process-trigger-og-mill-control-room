@@ -243,13 +243,6 @@ function Intake() {
     );
   };
   const addIssueBox = () => setIssueBoxes((boxes) => [...boxes, createIssueBox()]);
-  const removeIssueBox = (id: string) => {
-    if (issueBoxes.length === 1) return;
-    const remaining = issueBoxes.filter((box) => box.id !== id);
-    setIssueBoxes(remaining);
-    // A box that was saved to the mill is removed there too, so it leaves the other devices.
-    if (knownSavedBoxes.current.has(id)) saveNewDraftToMill.mutate({ boxes: remaining });
-  };
 
   const [pendingComplete, setPendingComplete] = useState<any>(() =>
     loadDraft(PENDING_COMPLETE_KEY, null),
@@ -1449,15 +1442,6 @@ function Intake() {
                         >
                           {t("Save Draft")}
                         </Button>
-                        {issueBoxes.length > 1 && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => removeIssueBox(box.id)}
-                          >
-                            {t("Remove")}</Button>
-                        )}
                       </div>
                     </div>
 
