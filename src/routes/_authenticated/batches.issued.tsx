@@ -1,4 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { processKey } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
@@ -22,34 +24,12 @@ function normalizeIssueName(value: any) {
 }
 
 function normalizeProcess(value: any) {
-  const raw = ((value || "raw rice") as string).trim().toLowerCase();
-  switch (raw) {
-    case "steam":
-    case "steam rice":
-    case "steam-rice":
-      return "steam rice";
-    case "half boiled":
-    case "half-boiled":
-    case "halfboiled":
-      return "half boiled";
-    case "double boiled":
-    case "double-boiled":
-    case "doubleboiled":
-      return "double boiled";
-    case "boiled":
-      return "boiled";
-    case "raw":
-    case "raw rice":
-    case "raw-rice":
-    case "rawrice":
-      return "raw rice";
-    default:
-      return "raw rice";
-  }
+  return processKey(value);
 }
 
 function IssuedBatchesPage() {
   const { t } = useLanguage();
+  useProcesses();
   const { data: issuedBatches } = useQuery({
     queryKey: ["issued-batches-page"],
     queryFn: async () => {

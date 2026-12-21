@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { processKey, processNeedsCooking } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 import { useEffect, useMemo, useState, useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
@@ -187,42 +189,16 @@ function formatSeconds(totalSeconds: number | null | undefined): string {
 }
 
 function normalizeProcess(value: any) {
-  const raw = ((value || "raw rice") as string).trim().toLowerCase();
-  switch (raw) {
-    case "steam":
-    case "steam rice":
-    case "steam-rice":
-      return "steam rice";
-    case "half boiled":
-    case "half-boiled":
-    case "halfboiled":
-      return "half boiled";
-    case "double boiled":
-    case "double-boiled":
-    case "doubleboiled":
-      return "double boiled";
-    case "boiled":
-    case "full boiled":
-    case "full-boiled":
-    case "fullboiled":
-      return "boiled";
-    case "raw":
-    case "raw rice":
-    case "raw-rice":
-    case "rawrice":
-      return "raw rice";
-    default:
-      return "raw rice";
-  }
+  return processKey(value);
 }
 
 function requiresCookerForProcess(process: any) {
-  const normalized = normalizeProcess(process);
-  return ["steam rice", "boiled", "half boiled", "double boiled"].includes(normalized);
+  return processNeedsCooking(process);
 }
 
 function PlantPage() {
   const { t } = useLanguage();
+  useProcesses();
   const plantTab: PlantTab = Route.useSearch().tab ?? "view";
   const plantSection = plantSectionOf(plantTab);
   const navigate = Route.useNavigate();

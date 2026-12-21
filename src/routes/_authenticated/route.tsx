@@ -21,6 +21,7 @@ import {
 import { enablePushNotifications } from "@/lib/push-notifications";
 import { useLanguage } from "@/lib/language";
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { useProcesses } from "@/lib/use-processes";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
@@ -54,6 +55,8 @@ function AuthedLayout() {
   const usableTabs = allowedTabs.filter((path) => isOwner || !OWNER_ONLY_TAB_PATHS.includes(path));
   const fallbackPath = usableTabs[0];
   const [pushEnabled, setPushEnabled] = useState(false);
+  // Screens name and group paddy by the processes set in Settings, so wait for the list.
+  const { loaded: processesLoaded } = useProcesses();
 
   useEffect(() => {
     if (
@@ -89,7 +92,7 @@ function AuthedLayout() {
       </p>
     );
   }
-  if (sessionLoading || !user || rolesQuery.isLoading || tabsQuery.isLoading) {
+  if (sessionLoading || !user || rolesQuery.isLoading || tabsQuery.isLoading || !processesLoaded) {
     return <p className="p-6 text-sm text-muted-foreground">{t("Verifying your access…")}</p>;
   }
   if (usableTabs.length === 0) {

@@ -1,4 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { processKey, processLabel, processOptions } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
@@ -30,22 +32,7 @@ function formatLot(item: any) {
 }
 
 function normalizeProcess(value: any) {
-  const raw = ((value || "raw rice") as string).trim().toLowerCase();
-  switch (raw) {
-    case "steam":
-    case "steam rice":
-      return "steam rice";
-    case "half boiled":
-    case "half-boiled":
-      return "half boiled";
-    case "double boiled":
-    case "double-boiled":
-      return "double boiled";
-    case "boiled":
-      return "boiled";
-    default:
-      return "raw rice";
-  }
+  return processKey(value);
 }
 
 function buildIssueGroups(items: any[]) {
@@ -87,22 +74,12 @@ function buildIssueGroups(items: any[]) {
 function InputBatchesPage() {
   const { t } = useLanguage();
   const qc = useQueryClient() as any;
-  const processTabs = [
-    { value: "raw rice", label: "Raw Rice" },
-    { value: "steam rice", label: "Steam" },
-    { value: "boiled", label: "Boiled" },
-    { value: "half boiled", label: "Half Boiled" },
-    { value: "double boiled", label: "Double Boiled" },
-  ];
-  const getSavedProcessTab = () => {
-    if (typeof window === "undefined") return "raw rice";
-    const saved = window.localStorage.getItem("input-batches:selected-process");
-    if (saved && processTabs.some((tab) => tab.value === saved)) {
-      return saved;
-    }
-    return "raw rice";
-  };
-  const [processTab, setProcessTab] = useState<string>(getSavedProcessTab);
+  const { processes } = useProcesses();
+  const [savedProcessTab, setProcessTab] = useState<string>(() =>
+    typeof window === "undefined"
+      ? ""
+      : (window.localStorage.getItem("input-batches:selected-process") ?? ""),
+  );
   const [subTab, setSubTab] = useState("issued-manager");
   const [selectedBatchInfo, setSelectedBatchInfo] = useState<any>(null);
   const [editingBatch, setEditingBatch] = useState<any>(null);
@@ -392,6 +369,17 @@ function InputBatchesPage() {
     return Array.from(map.values());
   }, [productionRuns]);
 
+  // Processes in use, plus any switched-off or unlisted process that still has batches.
+  const processTabs = processOptions(processes);
+  for (const record of [...managerRecords, ...productionGroups, ...deletedRecords]) {
+    if (record.process && !processTabs.some((tab) => tab.value === record.process)) {
+      processTabs.push({ value: record.process, label: processLabel(record.process) });
+    }
+  }
+  const processTab = processTabs.some((tab) => tab.value === savedProcessTab)
+    ? savedProcessTab
+    : (processTabs[0]?.value ?? "");
+
   return (
     <div className="max-w-7xl mx-auto">
       <PageHeader
@@ -647,9 +635,9 @@ function InputBatchesPage() {
 
       <div className="hidden sm:block">
         <Tabs value={processTab} onValueChange={setProcessTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-5">
+          <TabsList className="flex h-auto w-full flex-wrap">
             {processTabs.map((process) => (
-              <TabsTrigger key={process.value} value={process.value}>{process.label}</TabsTrigger>
+              <TabsTrigger key={process.value} value={process.value} className="flex-1">{process.label}</TabsTrigger>
             ))}
           </TabsList>
 

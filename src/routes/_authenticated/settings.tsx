@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { X } from "lucide-react";
+import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
@@ -19,6 +19,16 @@ import {
   type BadgeValue,
 } from "@/lib/badge-presets";
 import { BADGE_PRESETS_QUERY_KEY, useBadgePresets } from "@/lib/use-badge-presets";
+import { Switch } from "@/components/ui/switch";
+import {
+  PROCESS_LIMIT,
+  PROCESS_NAME_MAX,
+  addProcess,
+  canSwitchOff,
+  renameProcess,
+  type MillProcess,
+} from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 
 export const Route = createFileRoute("/_authenticated/settings")({
   head: () => ({ meta: [{ title: "Settings — Rice Mill Ops" }] }),
@@ -32,9 +42,13 @@ function Settings() {
     <div className="mx-auto max-w-3xl">
       <PageHeader
         title="Settings"
-        description="Choose the one-tap badges shown beside entry boxes. Each box can have up to 4 badges, or none."
+        description="Set the mill's processes and the one-tap badges shown beside entry boxes."
       />
-      <h2 className="mb-3 text-lg font-semibold">{t("Quick badges")}</h2>
+      <ProcessesCard />
+      <h2 className="mb-1 mt-8 text-lg font-semibold">{t("Quick badges")}</h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        {t("Each box can have up to 4 badges, or none.")}
+      </p>
       <div className="grid gap-4">
         {BADGE_GROUPS.map((group) => (
           <BadgeGroupCard key={group.key} group={group} items={presets[group.key]} />
@@ -180,5 +194,269 @@ function BadgeGroupCard({ group, items }: { group: BadgeGroup; items: BadgeValue
         {t("Reset to defaults")} ({group.defaults.map((value) => badgeLabel(group.key, value)).join(", ")})
       </Button>
     </Card>
+  );
+}
+
+type ProcessChange = {
+  name?: string;
+  aliases?: string[];
+  needs_cooking?: boolean;
+  is_active?: boolean;
+  sort_order?: number;
+};
+
+function ProcessesCard() {
+  const { t } = useLanguage();
+  const queryClient = useQueryClient();
+  const { processes } = useProcesses();
+  const [draft, setDraft] = useState("");
+  const [draftCooking, setDraftCooking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const full = processes.length >= PROCESS_LIMIT;
+
+  const save = useMutation({
+    mutationFn: async (
+      action:
+        | { kind: "add"; process: MillProcess }
+        | { kind: "change"; changes: Array<{ key: string; change: ProcessChange }> },
+    ) => {
+      const { data: session } = await supabase.auth.getUser();
+      const updated_by = session.user?.id ?? null;
+      if (action.kind === "add") {
+        const { data: saved, error: failure } = await supabase
+          .from("mill_processes")
+          .insert({
+            process_key: action.process.key,
+            name: action.process.name,
+            needs_cooking: action.process.needsCooking,
+            sort_order: action.process.sortOrder,
+            updated_by,
+          })
+          .select("process_key");
+        if (failure) throw failure;
+        if (!saved || saved.length === 0) throw new Error("not saved");
+        return;
+      }
+      for (const { key, change } of action.changes) {
+        const { data: saved, error: failure } = await supabase
+          .from("mill_processes")
+          .update({ ...change, updated_by, updated_at: new Date().toISOString() })
+          .eq("process_key", key)
+          .select("process_key");
+        if (failure) throw failure;
+        if (!saved || saved.length === 0) throw new Error("not saved");
+      }
+    },
+    onSuccess: async () => {
+      // Every screen names and groups paddy by process, so refresh them all.
+      await queryClient.invalidateQueries();
+      toast.success(t("Processes saved"));
+    },
+    onError: () =>
+      toast.error(t("Could not save the processes. Check that you have the Settings tab.")),
+  });
+
+  function add() {
+    const result = addProcess(processes, draft, draftCooking);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setError(null);
+    setDraft("");
+    setDraftCooking(false);
+    save.mutate({ kind: "add", process: result.process });
+  }
+
+  function move(index: number, by: -1 | 1) {
+    const a = processes[index];
+    const b = processes[index + by];
+    if (!a || !b) return;
+    save.mutate({
+      kind: "change",
+      changes: [
+        { key: a.key, change: { sort_order: b.sortOrder } },
+        { key: b.key, change: { sort_order: a.sortOrder } },
+      ],
+    });
+  }
+
+  return (
+    <section aria-labelledby="processes-heading">
+      <h2 id="processes-heading" className="mb-1 text-lg font-semibold">
+        {t("Processes")}
+      </h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        {t(
+          "The kinds of rice your mill makes. These names and this order are used in every process list and tab. Renaming keeps earlier records; switching one off hides it from new entries.",
+        )}
+      </p>
+      <Card className="p-4">
+        <ul className="grid gap-3">
+          {processes.map((process, index) => (
+            <ProcessRow
+              key={process.key}
+              process={process}
+              processes={processes}
+              busy={save.isPending}
+              canMoveUp={index > 0}
+              canMoveDown={index < processes.length - 1}
+              onMove={(by) => move(index, by)}
+              onChange={(change) =>
+                save.mutate({ kind: "change", changes: [{ key: process.key, change }] })
+              }
+            />
+          ))}
+        </ul>
+
+        <form
+          className="mt-4 grid gap-2 border-t border-border pt-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            add();
+          }}
+        >
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+            <Input
+              aria-label={t("New process name")}
+              value={draft}
+              maxLength={PROCESS_NAME_MAX}
+              disabled={full || save.isPending}
+              placeholder={full ? t("Only 12 processes fit") : t("New process name")}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setError(null);
+              }}
+            />
+            <Button type="submit" className="thumb-bar" disabled={full || save.isPending || !draft.trim()}>
+              {t("Add")}
+            </Button>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <Switch
+              checked={draftCooking}
+              onCheckedChange={setDraftCooking}
+              disabled={full || save.isPending}
+            />
+            {t("Steamed or boiled before drying")}
+          </label>
+          {error && (
+            <p className="text-sm text-destructive" role="alert">
+              {t(error)}
+            </p>
+          )}
+        </form>
+      </Card>
+    </section>
+  );
+}
+
+function ProcessRow({
+  process,
+  processes,
+  busy,
+  canMoveUp,
+  canMoveDown,
+  onMove,
+  onChange,
+}: {
+  process: MillProcess;
+  processes: MillProcess[];
+  busy: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onMove: (by: -1 | 1) => void;
+  onChange: (change: ProcessChange) => void;
+}) {
+  const { t } = useLanguage();
+  const [name, setName] = useState(process.name);
+  const [error, setError] = useState<string | null>(null);
+  const changed = name.trim() !== process.name;
+
+  function rename() {
+    const result = renameProcess(processes, process.key, name);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setError(null);
+    setName(result.process.name);
+    onChange({ name: result.process.name, aliases: result.process.aliases });
+  }
+
+  return (
+    <li className="rounded-lg border border-border p-3">
+      <form
+        className="grid grid-cols-[minmax(0,1fr)_auto] gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (changed) rename();
+        }}
+      >
+        <Input
+          aria-label={`${t("Process name")}: ${process.name}`}
+          value={name}
+          maxLength={PROCESS_NAME_MAX}
+          disabled={busy}
+          className={process.active ? "font-semibold" : "font-semibold text-muted-foreground"}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError(null);
+          }}
+        />
+        <div className="flex shrink-0 items-center gap-1">
+          {changed && (
+            <Button type="submit" size="sm" disabled={busy || !name.trim()}>
+              {t("Save")}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`${t("Move up")}: ${process.name}`}
+            disabled={busy || !canMoveUp}
+            onClick={() => onMove(-1)}
+          >
+            <ArrowUp className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`${t("Move down")}: ${process.name}`}
+            disabled={busy || !canMoveDown}
+            onClick={() => onMove(1)}
+          >
+            <ArrowDown className="h-4 w-4" />
+          </Button>
+        </div>
+      </form>
+      {error && (
+        <p className="mt-2 text-sm text-destructive" role="alert">
+          {t(error)}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        <label className="flex items-center gap-2">
+          <Switch
+            aria-label={`${t("Steamed or boiled before drying")}: ${process.name}`}
+            checked={process.needsCooking}
+            disabled={busy}
+            onCheckedChange={(checked) => onChange({ needs_cooking: checked })}
+          />
+          {t("Steamed or boiled before drying")}
+        </label>
+        <label className="flex items-center gap-2">
+          <Switch
+            aria-label={`${t("In use")}: ${process.name}`}
+            checked={process.active}
+            disabled={busy || (process.active && !canSwitchOff(processes, process.key))}
+            onCheckedChange={(checked) => onChange({ is_active: checked })}
+          />
+          {t("In use")}
+        </label>
+      </div>
+    </li>
   );
 }

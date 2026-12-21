@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { defaultProcessKey, processOptions as processChoices } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
 import { isStorageLocationHolding } from "@/lib/storage-activity";
@@ -80,7 +82,12 @@ function DryingRow({ batch, onDone }: { batch: any; onDone: () => void }) {
   const [target, setTarget] = useState<
     "stored" | "direct_production" | "godown" | "silo" | "dry_run_reverse"
   >("stored");
-  const [process, setProcess] = useState<string>("raw rice");
+  const { processes } = useProcesses();
+  const processOptions = processChoices(processes);
+  const [chosenProcess, setProcess] = useState<string>("");
+  const process = processOptions.some((option) => option.value === chosenProcess)
+    ? chosenProcess
+    : defaultProcessKey(processes);
   const [imagePath, setImagePath] = useState<string | null>(null);
   const [godownLot, setGodownLot] = useState("");
   const [godownQty, setGodownQty] = useState(String(batch.remaining_qtl || 0));
@@ -95,13 +102,6 @@ function DryingRow({ batch, onDone }: { batch: any; onDone: () => void }) {
     existingBatchId: string | null;
   } | null>(null);
   const [selectedSiloId, setSelectedSiloId] = useState<string | null>(null);
-  const processOptions = [
-    { value: "raw rice", label: "Raw Rice" },
-    { value: "steam rice", label: "Steam" },
-    { value: "boiled", label: "Boiled" },
-    { value: "half boiled", label: "Half Boiled" },
-    { value: "double boiled", label: "Double Boiled" },
-  ];
 
   const { data: paddySilos = [] } = useQuery({
     queryKey: ["storage-paddy-silos"],

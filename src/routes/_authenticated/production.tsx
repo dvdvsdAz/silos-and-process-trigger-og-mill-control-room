@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { processKey } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 import { useState, useMemo, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
@@ -51,30 +53,7 @@ type PendingProductionLoad = {
 const PENDING_LOADS_KEY = "production-pending-loads";
 
 function normalizeProcess(value: any) {
-  const raw = ((value || "raw rice") as string).trim().toLowerCase();
-  switch (raw) {
-    case "steam":
-    case "steam rice":
-    case "steam-rice":
-      return "steam rice";
-    case "half boiled":
-    case "half-boiled":
-    case "halfboiled":
-      return "half boiled";
-    case "double boiled":
-    case "double-boiled":
-    case "doubleboiled":
-      return "double boiled";
-    case "boiled":
-      return "boiled";
-    case "raw":
-    case "raw rice":
-    case "raw-rice":
-    case "rawrice":
-      return "raw rice";
-    default:
-      return "raw rice";
-  }
+  return processKey(value);
 }
 
 function normalizeIssueName(value: any) {
@@ -115,13 +94,7 @@ function Production() {
   const [editIssuedQty, setEditIssuedQty] = useState("");
   const [editIssueName, setEditIssueName] = useState("");
   const [editLotNumber, setEditLotNumber] = useState("");
-  const processOptions = [
-    { value: "raw rice", label: "Raw Rice" },
-    { value: "steam rice", label: "Steam" },
-    { value: "boiled", label: "Boiled" },
-    { value: "half boiled", label: "Half Boiled" },
-    { value: "double boiled", label: "Double Boiled" },
-  ];
+  useProcesses();
 
   const [siloViewMode, setSiloViewMode] = useState<"graphics" | "boxes">("graphics");
 

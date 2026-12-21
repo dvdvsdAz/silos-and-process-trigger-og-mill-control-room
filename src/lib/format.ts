@@ -1,3 +1,4 @@
+import { processLabel } from "./processes";
 import { getAppLanguage, getIntlLocale } from "./language-settings";
 
 export const ROLE_LABELS: Record<string, string> = {
@@ -138,36 +139,7 @@ export function fmtDateTime(d: string | Date | number | null | undefined): strin
   return `${datePart}, ${timePart} IST`;
 }
 
+/** The name of a paddy process as set in Settings (see `@/lib/processes`). */
 export function sentenceCaseProcess(value: any): string {
-  const raw = String(value ?? "")
-    .trim()
-    .toLowerCase();
-  if (!raw || raw === "—") return "—";
-  switch (raw) {
-    case "steam":
-    case "steam rice":
-    case "steam-rice":
-      return "Steam rice";
-    case "half boiled":
-    case "half-boiled":
-    case "halfboiled":
-      return "Half boiled";
-    case "double boiled":
-    case "double-boiled":
-    case "doubleboiled":
-      return "Double boiled";
-    case "boiled":
-      return "Boiled";
-    case "raw":
-    case "raw rice":
-    case "raw-rice":
-    case "rawrice":
-      return "Raw rice";
-    default:
-      // Title case fallback for unknown values
-      return String(raw)
-        .split(/[\s-_]+/)
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-        .join(" ");
-  }
+  return processLabel(value);
 }

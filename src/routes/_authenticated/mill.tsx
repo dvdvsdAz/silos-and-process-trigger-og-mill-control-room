@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useProcesses } from "@/lib/use-processes";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
@@ -33,6 +34,7 @@ type MillTransfer = {
 
 function MillPage() {
   const { t } = useLanguage();
+  useProcesses();
   const [tab, setTab] = useState("issue");
   const [selectedSource, setSelectedSource] = useState<any>(null);
   const [analysisTransfer, setAnalysisTransfer] = useState<MillTransfer | null>(null);

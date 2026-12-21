@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { defaultProcessKey, processOptions } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 import {
   findPartyByName,
   insertOrReuseParty,
@@ -62,13 +64,6 @@ import { supabase as typedSupabase } from "@/integrations/supabase/client";
 import { useSession } from "@/lib/auth";
 import { canonicalVariety, distinctVarieties, suggestVarieties } from "@/lib/variety-suggestions";
 
-const intakeProcessOptions = [
-  { value: "raw rice", label: "Raw Rice" },
-  { value: "steam rice", label: "Steam Rice" },
-  { value: "boiled", label: "Boiled" },
-  { value: "half boiled", label: "Half Boiled" },
-  { value: "double boiled", label: "Double Boiled" },
-];
 
 export const Route = createFileRoute("/_authenticated/intake")({
   head: () => ({ meta: [{ title: "Paddy Intake — Rice Mill Ops" }] }),
@@ -105,6 +100,7 @@ function QtlTonPair({
 
 function Intake() {
   const { t } = useLanguage();
+  const { processes } = useProcesses();
   const qc = useQueryClient();
   const { user } = useSession();
   const sanitizePhoneInput = (value: string, existingValue?: string) => {
@@ -897,7 +893,7 @@ function Intake() {
             : null,
           p_lot_number: completeForm.lot_number || null,
           p_remarks: completeForm.remarks || null,
-          p_process: completeForm.process || "raw rice",
+          p_process: completeForm.process || defaultProcessKey(processes),
           p_batti_id: completeForm.batti_id || null,
           p_paddy_silo_id: completeForm.paddy_silo_id || null,
           p_start_location_id: completeForm.start_location_id || null,
@@ -1028,7 +1024,7 @@ function Intake() {
             issue_name: batchIssueName,
             issued_by_email: currentEmail,
             issued_at: new Date().toISOString(),
-            process: completeForm.process || "raw rice",
+            process: completeForm.process || defaultProcessKey(processes),
             auto_issued: true,
           }).select("id").single();
           if (issueError) throw issueError;
@@ -2101,7 +2097,7 @@ function Intake() {
                                     <SelectValue placeholder={t("Select actual process")} />
                                   </SelectTrigger>
                                   <SelectContent>
-                                    {intakeProcessOptions.map((option) => (
+                                    {processOptions(processes).map((option) => (
                                       <SelectItem key={option.value} value={option.value}>
                                         {option.label}
                                       </SelectItem>

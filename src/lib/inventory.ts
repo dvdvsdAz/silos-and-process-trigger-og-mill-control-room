@@ -1,4 +1,5 @@
 import { sentenceCaseProcess } from "@/lib/format";
+import { processKey } from "@/lib/processes";
 
 export const INVENTORY_PRODUCTS = ["paddy", "rice", "bran", "broken_rice", "husk"] as const;
 export type InventoryProduct = (typeof INVENTORY_PRODUCTS)[number];
@@ -110,33 +111,7 @@ export type InventoryEntry = {
 };
 
 function normalizeProcess(value: any) {
-  const raw = String(value ?? "")
-    .trim()
-    .toLowerCase();
-  if (!raw) return "—";
-  switch (raw) {
-    case "steam":
-    case "steam rice":
-    case "steam-rice":
-      return "steam rice";
-    case "half boiled":
-    case "half-boiled":
-    case "halfboiled":
-      return "half boiled";
-    case "double boiled":
-    case "double-boiled":
-    case "doubleboiled":
-      return "double boiled";
-    case "boiled":
-      return "boiled";
-    case "raw":
-    case "raw rice":
-    case "raw-rice":
-    case "rawrice":
-      return "raw rice";
-    default:
-      return raw;
-  }
+  return processKey(value, "—");
 }
 
 function normalizeIssueName(value: any) {

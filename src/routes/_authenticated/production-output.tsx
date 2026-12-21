@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useProcesses } from "@/lib/use-processes";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
@@ -92,6 +93,7 @@ function formatInputBatchDisplay(
 
 function Page() {
   const { t } = useLanguage();
+  useProcesses();
   const qc = useQueryClient();
   const [tab, setTab] = useState("paddy-output");
   const [sortKey, setSortKey] = useState<string | null>(null);

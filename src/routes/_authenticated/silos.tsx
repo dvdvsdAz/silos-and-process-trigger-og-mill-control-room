@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { processKey } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
@@ -335,31 +337,7 @@ function makeDryingBatchLabels(events: any[] = [], count: number) {
 }
 
 function normalizeProcess(value: any) {
-  const raw = ((value || "raw rice") as string).trim().toLowerCase();
-  return sentenceCaseProcess(raw);
-  switch (raw) {
-    case "steam":
-    case "steam rice":
-    case "steam-rice":
-      return "steam rice";
-    case "half boiled":
-    case "half-boiled":
-    case "halfboiled":
-      return "half boiled";
-    case "double boiled":
-    case "double-boiled":
-    case "doubleboiled":
-      return "double boiled";
-    case "boiled":
-      return "boiled";
-    case "raw":
-    case "raw rice":
-    case "raw-rice":
-    case "rawrice":
-      return "raw rice";
-    default:
-      return raw || "raw rice";
-  }
+  return sentenceCaseProcess(processKey(value));
 }
 
 function getIssueRecord(issue: any) {
@@ -614,6 +592,7 @@ export const Route = createFileRoute("/_authenticated/silos")({
 
 function Page() {
   const { t } = useLanguage();
+  useProcesses();
   const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState<(typeof SILO_TYPES)[number]["key"]>("paddy_silo");
   const [selectedSiloId, setSelectedSiloId] = useState<string | null>(null);

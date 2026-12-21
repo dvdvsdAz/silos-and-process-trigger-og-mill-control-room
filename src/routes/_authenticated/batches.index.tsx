@@ -1,4 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { defaultProcessKey, processOptions } from "@/lib/processes";
+import { useProcesses } from "@/lib/use-processes";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { supabase } from "@/lib/db";
@@ -75,16 +77,13 @@ function Page() {
     { value: "location", label: "Location" },
     { value: "status", label: "Status" },
   ];
-  type PaddyProcess = "boiled" | "half boiled" | "raw rice" | "steam rice" | "double boiled";
-  const processOptions: PaddyProcess[] = [
-    "raw rice",
-    "half boiled",
-    "boiled",
-    "steam rice",
-    "double boiled",
-  ];
-
-  const [processType, setProcessType] = useState<PaddyProcess>("raw rice");
+  const { processes } = useProcesses();
+  const processChoices = processOptions(processes);
+  const [chosenProcess, setProcessType] = useState<string>("");
+  // Nothing picked yet, or the picked process was switched off: use the first one.
+  const processType = processChoices.some((option) => option.value === chosenProcess)
+    ? chosenProcess
+    : defaultProcessKey(processes);
   const [activeLot, setActiveLot] = useState("all");
   const [selectedLot, setSelectedLot] = useState("");
   const [issueQty, setIssueQty] = useState("");
@@ -228,7 +227,7 @@ function Page() {
       qc.invalidateQueries({ queryKey: ["paddy-issued"] });
       qc.invalidateQueries({ queryKey: ["batches-for-production"] });
       setDialogOpen(false);
-      setProcessType("raw rice");
+      setProcessType("");
       setSelectedLot("");
       setIssueQty("");
     },
@@ -333,10 +332,10 @@ function Page() {
                       // Reset form state and refetch data when opening
                       setSelectedLot("");
                       setIssueQty("");
-                      setProcessType("raw rice");
+                      setProcessType("");
                       qc.refetchQueries({ queryKey: ["batches"] });
                     } else {
-                      setProcessType("raw rice");
+                      setProcessType("");
                     }
                   }}
                 >
@@ -428,15 +427,15 @@ function Page() {
                           <Label>{t("Process")}</Label>
                           <Select
                             value={processType}
-                            onValueChange={(value) => setProcessType(value as PaddyProcess)}
+                            onValueChange={(value) => setProcessType(value)}
                           >
                             <SelectTrigger>
                               <SelectValue placeholder={t("Select process")} />
                             </SelectTrigger>
                             <SelectContent>
-                              {processOptions.map((option) => (
-                                <SelectItem key={option} value={option}>
-                                  {option}
+                              {processChoices.map((option) => (
+                                <SelectItem key={option.value} value={option.value}>
+                                  {option.label}
                                 </SelectItem>
                               ))}
                             </SelectContent>
