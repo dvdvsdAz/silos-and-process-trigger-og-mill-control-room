@@ -2301,6 +2301,12 @@ export type Database = {
           opening_bank: number
           opening_cash: number
           set_at: string | null
+          time_check_boil: boolean
+          time_check_dry: boolean
+          time_check_steam: boolean
+          time_tolerance_boil_min: number
+          time_tolerance_dry_min: number
+          time_tolerance_steam_min: number
           updated_at: string
         }
         ComputedFields: never
@@ -2313,6 +2319,12 @@ export type Database = {
           opening_bank?: number
           opening_cash?: number
           set_at?: string | null
+          time_check_boil?: boolean
+          time_check_dry?: boolean
+          time_check_steam?: boolean
+          time_tolerance_boil_min?: number
+          time_tolerance_dry_min?: number
+          time_tolerance_steam_min?: number
           updated_at?: string
         }
         Update: {
@@ -2324,6 +2336,12 @@ export type Database = {
           opening_bank?: number
           opening_cash?: number
           set_at?: string | null
+          time_check_boil?: boolean
+          time_check_dry?: boolean
+          time_check_steam?: boolean
+          time_tolerance_boil_min?: number
+          time_tolerance_dry_min?: number
+          time_tolerance_steam_min?: number
           updated_at?: string
         }
         Relationships: []

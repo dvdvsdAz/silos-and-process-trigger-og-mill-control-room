@@ -15,15 +15,18 @@ import {
 import { Badge } from "@/components/ui/badge";
 import {
   MISMATCH_LABELS,
+  NO_TIME_RULES,
   describeLots,
   doneSequence,
   findMismatches,
+  timeGapNotes,
+  type TimeRules,
   type GrainLot,
   type MismatchKind,
 } from "@/lib/grain-mismatch";
 import { reportGrainMismatch } from "@/lib/grain-mismatch.functions";
 import { processLabel } from "@/lib/processes";
-import { batchHistoryQuery } from "@/lib/use-done-sequences";
+import { batchHistoryQuery, timeRulesQuery } from "@/lib/use-done-sequences";
 import { useLanguage } from "@/lib/language";
 
 /** Grain in a container or on its way into one, as a screen knows it. */
@@ -48,6 +51,8 @@ type Found = {
   kinds: MismatchKind[];
   inside: GrainLot[];
   incoming: GrainLot[];
+  /** Which step times are over the allowed difference, when that is why process done differs. */
+  timeNotes: string[];
 };
 
 /** The lots on a storage card, as the screens build them for its batch list. */
@@ -81,14 +86,31 @@ async function withHistory(queryClient: QueryClient, lots: MovingLot[]): Promise
   );
 }
 
+async function timeRules(queryClient: QueryClient): Promise<TimeRules> {
+  try {
+    return await queryClient.fetchQuery({ ...timeRulesQuery(), staleTime: 15000 });
+  } catch {
+    // Settings that cannot be read fall back to comparing the steps only.
+    return NO_TIME_RULES;
+  }
+}
+
 async function inspect(queryClient: QueryClient, check: MovementCheck): Promise<Found[]> {
+  const rules = await timeRules(queryClient);
   const incoming = await withHistory(queryClient, check.incoming);
   const found: Found[] = [];
   for (const destination of check.destinations) {
     const inside = await withHistory(queryClient, destination.inside);
-    const kinds = findMismatches(inside, incoming);
+    const kinds = findMismatches(inside, incoming, rules);
     if (kinds.length > 0)
-      found.push({ id: destination.id ? String(destination.id) : null, name: destination.name, kinds, inside, incoming });
+      found.push({
+        id: destination.id ? String(destination.id) : null,
+        name: destination.name,
+        kinds,
+        inside,
+        incoming,
+        timeNotes: timeGapNotes(inside, incoming, rules),
+      });
   }
   return found;
 }
@@ -186,6 +208,13 @@ export function useMismatchGuard() {
                   <li key={line}>{line}</li>
                 ))}
               </ul>
+              {item.timeNotes.length > 0 && (
+                <ul className="mt-2 grid gap-0.5 font-medium">
+                  {item.timeNotes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           ))}
           <div className="text-muted-foreground">

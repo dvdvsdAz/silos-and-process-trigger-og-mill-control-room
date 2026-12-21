@@ -5,6 +5,9 @@ import {
   doneText,
   findMismatches,
   mismatchAlertBody,
+  NO_TIME_RULES,
+  timeGapNotes,
+  timeRulesFromSettings,
   shortDuration,
   type GrainLot,
 } from "@/lib/grain-mismatch";
@@ -148,5 +151,48 @@ describe("mismatchAlertBody", () => {
     });
     expect(body).toContain("Dried 6x (9h)");
     expect((body ?? "").length).toBeLessThanOrEqual(ALERT_BODY_MAX);
+  });
+});
+
+describe("time spent on a step", () => {
+  const steps = (dry1: number, boil: number, dry2: number): GrainLot["done"] => [
+    { step: "dry", seconds: dry1 * 60 },
+    { step: "boil", seconds: boil * 60 },
+    { step: "dry", seconds: dry2 * 60 },
+  ];
+  const incoming: GrainLot[] = [{ variety: "BPT 5204", process: "boiled rice", done: steps(45, 60, 30) }];
+  const inside: GrainLot[] = [{ variety: "BPT 5204", process: "boiled rice", done: steps(60, 90, 70) }];
+  const rules = (dry: boolean, boil: boolean, minutes: number) => ({
+    ...NO_TIME_RULES,
+    dry: { on: dry, minutes },
+    boil: { on: boil, minutes },
+  });
+
+  it("does not matter until the mill switches it on", () => {
+    expect(findMismatches(inside, incoming)).toEqual([]);
+    expect(findMismatches(inside, incoming, NO_TIME_RULES)).toEqual([]);
+  });
+  it("flags a step whose time differs by more than the allowed minutes", () => {
+    expect(findMismatches(inside, incoming, rules(false, true, 15))).toEqual(["process_done"]);
+    expect(timeGapNotes(inside, incoming, rules(false, true, 15))).toEqual([
+      "Boiling time differs by 30m (15m allowed)",
+    ]);
+  });
+  it("stays quiet when the difference is within the allowed minutes", () => {
+    expect(findMismatches(inside, incoming, rules(false, true, 30))).toEqual([]);
+    expect(findMismatches(inside, incoming, rules(true, true, 40))).toEqual([]);
+  });
+  it("checks each step on its own switch and names the stage when a step repeats", () => {
+    expect(findMismatches(inside, incoming, rules(true, false, 20))).toEqual(["process_done"]);
+    expect(timeGapNotes(inside, incoming, rules(true, false, 20))).toEqual([
+      "Drying (stage 2) time differs by 40m (20m allowed)",
+    ]);
+  });
+  it("reads the rules from the mill's settings, off and 15 minutes when nothing is saved", () => {
+    expect(timeRulesFromSettings(null)).toEqual(NO_TIME_RULES);
+    expect(timeRulesFromSettings({ time_check_boil: true, time_tolerance_boil_min: 25 }).boil).toEqual({
+      on: true,
+      minutes: 25,
+    });
   });
 });

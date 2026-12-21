@@ -1,6 +1,6 @@
 import { useQueries } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { doneSequence, type DoneRun } from "./grain-mismatch";
+import { doneSequence, timeRulesFromSettings, type DoneRun, type TimeRules } from "./grain-mismatch";
 
 type Stages = Parameters<typeof doneSequence>[0];
 
@@ -28,4 +28,24 @@ export function useDoneSequences(batchIds: string[]): Map<string, DoneRun[]> {
     if (data) map.set(id, doneSequence(data as Stages));
   });
   return map;
+}
+
+export const TIME_RULES_QUERY_KEY = ["mill-settings-time-rules"];
+
+/** For each step, whether its time matters in the mismatch check and the minutes allowed. */
+export function timeRulesQuery() {
+  return {
+    queryKey: TIME_RULES_QUERY_KEY,
+    queryFn: async (): Promise<TimeRules> => {
+      const { data, error } = await supabase
+        .from("mill_settings")
+        .select(
+          "time_check_dry, time_check_boil, time_check_steam, time_tolerance_dry_min, time_tolerance_boil_min, time_tolerance_steam_min",
+        )
+        .eq("id", 1)
+        .maybeSingle();
+      if (error) throw error;
+      return timeRulesFromSettings(data);
+    },
+  };
 }

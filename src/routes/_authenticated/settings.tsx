@@ -12,7 +12,16 @@ import { useLanguage } from "@/lib/language";
 import { useQuery } from "@tanstack/react-query";
 import { useRoles, useSession } from "@/lib/auth";
 import { fmtDateTime } from "@/lib/format";
-import { MISMATCH_KINDS, MISMATCH_LABELS, type MismatchKind } from "@/lib/grain-mismatch";
+import {
+  MAX_TIME_TOLERANCE,
+  MISMATCH_KINDS,
+  MISMATCH_LABELS,
+  STEP_TIME_LABELS,
+  timeRulesFromSettings,
+  toleranceMinutes,
+  type MismatchKind,
+} from "@/lib/grain-mismatch";
+import { TIME_RULES_QUERY_KEY } from "@/lib/use-done-sequences";
 import {
   BADGE_GROUPS,
   BADGE_LIMIT,
@@ -91,6 +100,71 @@ const ALERT_HELP: Record<MismatchKind, string> = {
   process_done: "The grain coming in has been dried, boiled or cooked differently from the grain inside.",
 };
 
+/** The settings change for one step's time rule, spelled out so the columns stay typed. */
+type TimePatch = {
+  id: number;
+  time_check_dry?: boolean;
+  time_check_boil?: boolean;
+  time_check_steam?: boolean;
+  time_tolerance_dry_min?: number;
+  time_tolerance_boil_min?: number;
+  time_tolerance_steam_min?: number;
+};
+const TIME_PATCH: Record<ProcessStep, { on: (on: boolean) => TimePatch; minutes: (minutes: number) => TimePatch }> = {
+  dry: {
+    on: (on) => ({ id: 1, time_check_dry: on }),
+    minutes: (minutes) => ({ id: 1, time_tolerance_dry_min: minutes }),
+  },
+  boil: {
+    on: (on) => ({ id: 1, time_check_boil: on }),
+    minutes: (minutes) => ({ id: 1, time_tolerance_boil_min: minutes }),
+  },
+  steam: {
+    on: (on) => ({ id: 1, time_check_steam: on }),
+    minutes: (minutes) => ({ id: 1, time_tolerance_steam_min: minutes }),
+  },
+};
+
+const TIME_STEPS: ProcessStep[] = ["dry", "boil", "steam"];
+
+/** The allowed difference in minutes; saved when the field is left. */
+function ToleranceInput({
+  label,
+  minutes,
+  disabled,
+  onSave,
+}: {
+  label: string;
+  minutes: number;
+  disabled: boolean;
+  onSave: (minutes: number) => void;
+}) {
+  const [text, setText] = useState(String(minutes));
+  function commit() {
+    const next = toleranceMinutes(text);
+    setText(String(next));
+    if (next !== minutes) onSave(next);
+  }
+  return (
+    <Input
+      type="number"
+      inputMode="numeric"
+      min={0}
+      max={MAX_TIME_TOLERANCE}
+      step={1}
+      aria-label={label}
+      className="w-24"
+      value={text}
+      disabled={disabled}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 /** Which kinds of grain mismatch alert the Owner, and the latest mismatches that were let through. */
 function MismatchAlertsCard() {
   const { t } = useLanguage();
@@ -104,13 +178,16 @@ function MismatchAlertsCard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("mill_settings")
-        .select("alert_variety_mismatch, alert_process_mismatch, alert_process_done_mismatch")
+        .select(
+          "alert_variety_mismatch, alert_process_mismatch, alert_process_done_mismatch, time_check_dry, time_check_boil, time_check_steam, time_tolerance_dry_min, time_tolerance_boil_min, time_tolerance_steam_min",
+        )
         .eq("id", 1)
         .maybeSingle();
       if (error) throw error;
       return data;
     },
   });
+  const timeRules = timeRulesFromSettings(settings);
   const { data: events = [] } = useQuery({
     queryKey: ["grain-mismatch-events"],
     queryFn: async () => {
@@ -141,6 +218,22 @@ function MismatchAlertsCard() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["mill-settings-mismatch-alerts"] }),
     onError: () => toast.error(t("The alert setting could not be saved.")),
   });
+  const saveTime = useMutation({
+    mutationFn: async (change: { step: ProcessStep; on: boolean } | { step: ProcessStep; minutes: number }) => {
+      const patch =
+        "on" in change ? TIME_PATCH[change.step].on(change.on) : TIME_PATCH[change.step].minutes(change.minutes);
+      const { error } = await supabase.from("mill_settings").upsert(patch, { onConflict: "id" });
+      if (error) throw error;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["mill-settings-mismatch-alerts"] }),
+        queryClient.invalidateQueries({ queryKey: TIME_RULES_QUERY_KEY }),
+      ]);
+      toast.success(t("Time setting saved"));
+    },
+    onError: () => toast.error(t("The time setting could not be saved.")),
+  });
 
   return (
     <Card className="mt-4 p-4">
@@ -166,6 +259,47 @@ function MismatchAlertsCard() {
             />
           </label>
         ))}
+      </div>
+      <h3 className="mt-5 text-sm font-semibold">{t("Does the time spent matter?")}</h3>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {t(
+          "Two batches that went through the same steps count as the same process done. Switch a step on to also compare its time, and set how many minutes of difference are allowed. The time is the total of all its runs.",
+        )}
+      </p>
+      <div className="mt-3 grid gap-3">
+        {TIME_STEPS.map((step) => {
+          const rule = timeRules[step];
+          const name = t(STEP_TIME_LABELS[step]);
+          return (
+            <div key={step} className="grid gap-2 rounded-md border border-border p-3">
+              <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                <span className="min-w-0 text-sm font-medium">
+                  {name} {t("time matters")}
+                </span>
+                <Switch
+                  aria-label={`${name} ${t("time matters")}`}
+                  checked={rule.on}
+                  disabled={!isOwner || saveTime.isPending}
+                  onCheckedChange={(on) => saveTime.mutate({ step, on })}
+                />
+              </label>
+              {rule.on && (
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                  <span className="min-w-0 text-xs text-muted-foreground">
+                    {t("Allowed difference in minutes. A bigger difference shows the warning.")}
+                  </span>
+                  <ToleranceInput
+                    key={rule.minutes}
+                    label={`${name} ${t("allowed difference in minutes")}`}
+                    minutes={rule.minutes}
+                    disabled={!isOwner}
+                    onSave={(minutes) => saveTime.mutate({ step, minutes })}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
       {!isOwner && (
         <p className="mt-3 text-xs text-muted-foreground">{t("Only the Owner can change these alerts.")}</p>

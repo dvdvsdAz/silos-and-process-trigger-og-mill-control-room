@@ -79,6 +79,72 @@ export function doneSignature(sequence: DoneRun[]): string {
   return sequence.map((run) => run.step).join(">");
 }
 
+/** Whether the time spent on a step matters, and how many minutes of difference are allowed. */
+export type TimeRule = { on: boolean; minutes: number };
+export type TimeRules = Record<ProcessStep, TimeRule>;
+
+export const DEFAULT_TIME_TOLERANCE = 15;
+export const MAX_TIME_TOLERANCE = 1440;
+/** Time does not matter for any step: only the steps and their order are compared. */
+export const NO_TIME_RULES: TimeRules = {
+  dry: { on: false, minutes: DEFAULT_TIME_TOLERANCE },
+  boil: { on: false, minutes: DEFAULT_TIME_TOLERANCE },
+  steam: { on: false, minutes: DEFAULT_TIME_TOLERANCE },
+};
+
+export const STEP_TIME_LABELS: Record<ProcessStep, string> = {
+  dry: "Drying",
+  boil: "Boiling",
+  steam: "Cooking",
+};
+
+/** A whole number of minutes from 0 to a day; anything else falls back to the default. */
+export function toleranceMinutes(value: unknown): number {
+  const minutes = Math.round(Number(value));
+  if (value === null || value === undefined || value === "" || !Number.isFinite(minutes)) return DEFAULT_TIME_TOLERANCE;
+  return Math.min(MAX_TIME_TOLERANCE, Math.max(0, minutes));
+}
+
+/** The time rules from the mill's settings row; a missing row means time does not matter. */
+export function timeRulesFromSettings(row: Record<string, unknown> | null | undefined): TimeRules {
+  const rule = (step: ProcessStep): TimeRule => ({
+    on: row?.[`time_check_${step}`] === true,
+    minutes: toleranceMinutes(row?.[`time_tolerance_${step}_min`]),
+  });
+  return { dry: rule("dry"), boil: rule("boil"), steam: rule("steam") };
+}
+
+export type TimeGap = { step: ProcessStep; stage: number; stages: number; seconds: number; allowed: number };
+
+/**
+ * For two batches that went through the same steps in the same order: the steps whose
+ * time differs by more than the mill allows. Steps whose time does not matter are skipped.
+ */
+export function timeGaps(a: DoneRun[], b: DoneRun[], rules: TimeRules): TimeGap[] {
+  if (doneSignature(a) !== doneSignature(b)) return [];
+  const gaps: TimeGap[] = [];
+  const seen: Record<ProcessStep, number> = { dry: 0, boil: 0, steam: 0 };
+  a.forEach((run, index) => {
+    seen[run.step] += 1;
+    const rule = rules[run.step];
+    if (!rule.on) return;
+    const seconds = Math.abs(run.seconds - (b[index]?.seconds ?? 0));
+    if (seconds > rule.minutes * 60)
+      gaps.push({
+        step: run.step,
+        stage: seen[run.step],
+        stages: a.filter((other) => other.step === run.step).length,
+        seconds,
+        allowed: rule.minutes * 60,
+      });
+  });
+  return gaps;
+}
+
+function doneDiffers(a: DoneRun[], b: DoneRun[], rules: TimeRules): boolean {
+  return doneSignature(a) !== doneSignature(b) || timeGaps(a, b, rules).length > 0;
+}
+
 /** A batch of grain as the check sees it. `done` is null when its history is not known. */
 export type GrainLot = {
   variety?: unknown;
@@ -107,20 +173,41 @@ function differs(inside: string[], incoming: string[]): boolean {
 /**
  * The ways the grain coming in differs from the grain already inside. Empty when the
  * container is empty or everything matches. A value that is not recorded on one side
- * is never counted as a mismatch.
+ * is never counted as a mismatch. Process done differs when the steps or their order
+ * differ, or when a step whose time matters differs by more than the allowed minutes.
  */
-export function findMismatches(inside: GrainLot[], incoming: GrainLot[]): MismatchKind[] {
+export function findMismatches(
+  inside: GrainLot[],
+  incoming: GrainLot[],
+  rules: TimeRules = NO_TIME_RULES,
+): MismatchKind[] {
   if (inside.length === 0 || incoming.length === 0) return [];
   const kinds: MismatchKind[] = [];
   const varieties = (lots: GrainLot[]) => distinct(lots.map((lot) => varietyToken(lot.variety)).filter(Boolean));
   const processes = (lots: GrainLot[]) =>
     distinct(lots.map((lot) => processValue(lot.process)).filter(Boolean).map((value) => processKey(value)));
-  const done = (lots: GrainLot[]) =>
-    distinct(lots.filter((lot) => lot.done !== null).map((lot) => doneSignature(lot.done ?? [])));
+  const done = (lots: GrainLot[]) => lots.flatMap((lot) => (lot.done === null ? [] : [lot.done]));
   if (differs(varieties(inside), varieties(incoming))) kinds.push("variety");
   if (differs(processes(inside), processes(incoming))) kinds.push("process");
-  if (differs(done(inside), done(incoming))) kinds.push("process_done");
+  if (done(inside).some((a) => done(incoming).some((b) => doneDiffers(a, b, rules)))) kinds.push("process_done");
   return kinds;
+}
+
+/** "Drying time differs by 40m (15m allowed)" for each step that is over the allowed difference. */
+export function timeGapNotes(inside: GrainLot[], incoming: GrainLot[], rules: TimeRules): string[] {
+  const notes: string[] = [];
+  inside.forEach((a) =>
+    incoming.forEach((b) => {
+      if (a.done === null || b.done === null) return;
+      timeGaps(a.done, b.done, rules).forEach((gap) => {
+        const stage = gap.stages > 1 ? ` (stage ${gap.stage})` : "";
+        notes.push(
+          `${STEP_TIME_LABELS[gap.step]}${stage} time differs by ${shortDuration(gap.seconds)} (${shortDuration(gap.allowed)} allowed)`,
+        );
+      });
+    }),
+  );
+  return distinct(notes);
 }
 
 /** "BPT 5204 · Steam rice · Dried (1h) → Cooked (2h)" for each different lot, without repeats. */

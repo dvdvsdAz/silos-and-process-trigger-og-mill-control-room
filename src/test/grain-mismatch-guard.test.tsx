@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const report = vi.fn(async (_input: unknown) => ({ recorded: true }));
 const histories: Record<string, unknown[]> = {};
+let settingsRow: Record<string, unknown> | null = null;
 
 vi.mock("@tanstack/react-start", () => ({ useServerFn: () => report }));
 vi.mock("@/lib/grain-mismatch.functions", () => ({ reportGrainMismatch: {} }));
@@ -13,6 +14,9 @@ vi.mock("@/integrations/supabase/client", () => ({
     rpc: async (_name: string, args: { p_batch_id: string }) => ({
       data: histories[args.p_batch_id] ?? [],
       error: null,
+    }),
+    from: () => ({
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: settingsRow, error: null }) }) }),
     }),
   },
 }));
@@ -51,6 +55,7 @@ const into = (inside: MovementCheck["destinations"][number]["inside"], incoming:
 describe("mismatch warning", () => {
   beforeEach(() => {
     report.mockClear();
+    settingsRow = null;
     histories[FRESH] = [];
     histories[RECOOKED] = [
       { depth: 1, started_at: "2026-01-01T00:00:00Z", runs: [{ process_done: "dry", seconds: 3600, started_at: "2026-01-01T00:00:00Z" }] },
@@ -101,5 +106,34 @@ describe("mismatch warning", () => {
     fireEvent.click(await screen.findByText("Proceed anyway"));
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
     expect(report).not.toHaveBeenCalled();
+  });
+});
+
+describe("mismatch warning for time", () => {
+  const SHORT = "44444444-4444-4444-8444-444444444444";
+  const LONG = "55555555-5555-4555-8555-555555555555";
+  const boiled = (minutes: number) => [
+    { depth: 0, started_at: "2026-01-01T00:00:00Z", runs: [{ process_done: "boil", seconds: minutes * 60, started_at: "2026-01-01T00:00:00Z" }] },
+  ];
+  beforeEach(() => {
+    report.mockClear();
+    histories[SHORT] = boiled(60);
+    histories[LONG] = boiled(90);
+  });
+
+  it("moves straight away when boiling time does not matter", async () => {
+    settingsRow = { time_check_boil: false, time_tolerance_boil_min: 15 };
+    const action = vi.fn(async () => true);
+    show(into([lot(LONG)], [lot(SHORT)]), action);
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("warns and says which time is over when boiling time matters", async () => {
+    settingsRow = { time_check_boil: true, time_tolerance_boil_min: 15 };
+    const action = vi.fn(async () => true);
+    show(into([lot(LONG)], [lot(SHORT)]), action);
+    expect(await screen.findByText("Boiling time differs by 30m (15m allowed)")).toBeInTheDocument();
+    expect(action).not.toHaveBeenCalled();
   });
 });
