@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { hasIntakeDraftContent, isBlankIntakeBox, pickUnloadForm } from "@/lib/intake-drafts";
+import {
+  boxSignature,
+  hasIntakeDraftContent,
+  isBlankIntakeBox,
+  mergeIntakeBoxesForSave,
+  newIntakeBoxesFromDrafts,
+  pickUnloadForm,
+  syncIntakeBoxes,
+} from "@/lib/intake-drafts";
 import { buildTruckDirectory } from "@/lib/truck-suggestions";
 
 describe("truck suggestions", () => {
@@ -56,5 +64,46 @@ describe("intake drafts", () => {
       { paddy_silo_id: "silo-a" },
     );
     expect(picked.form).toEqual({ lot_number: "7", paddy_silo_id: "silo-a" });
+  });
+});
+
+describe("New Paddy Intake drafts shared across logins and devices", () => {
+  const a = { id: "a", truck_number: "TS08EW8399", variety: "HMT" };
+  const b = { id: "b", truck_number: "TS09342124", variety: "SONA" };
+  const blank = { id: "blank", truck_number: "" };
+
+  it("shows a draft saved by another login, including older per-user drafts", () => {
+    const saved = newIntakeBoxesFromDrafts([
+      { draft_key: "new:some-other-user", data: { boxes: [a] } },
+      { draft_key: "new:mill", data: { boxes: [b] } },
+      { draft_key: "unload:x", data: { form: {} } },
+    ]);
+    expect(saved.map((box) => box.id)).toEqual(["b", "a"]);
+    const result = syncIntakeBoxes([blank], saved, new Map(), true);
+    expect(result.boxes.map((box) => box.id)).toEqual(["b", "a"]);
+    expect(result.added).toBe(2);
+  });
+
+  it("drops a box that was issued or removed on another device", () => {
+    const known = new Map([["a", boxSignature(a)], ["b", boxSignature(b)]]);
+    expect(syncIntakeBoxes([a, b], [b], known).boxes).toEqual([b]);
+  });
+
+  it("keeps what this device is still typing and takes changes to untouched boxes", () => {
+    const known = new Map([["a", boxSignature(a)], ["b", boxSignature(b)]]);
+    const typing = { ...a, variety: "BPT" };
+    const changed = { variety: "RNR", truck_number: b.truck_number, id: "b" };
+    const unsaved = { id: "c", truck_number: "AP01" };
+    expect(syncIntakeBoxes([typing, b, unsaved], [a, changed], known).boxes).toEqual([
+      typing,
+      changed,
+      unsaved,
+    ]);
+  });
+
+  it("does not bring back a box this device removed, and saving keeps another device's new box", () => {
+    const known = new Map([["a", boxSignature(a)]]);
+    expect(syncIntakeBoxes([blank], [a], known).boxes).toEqual([blank]);
+    expect(mergeIntakeBoxesForSave([blank], [a, b], known)).toEqual([b]);
   });
 });

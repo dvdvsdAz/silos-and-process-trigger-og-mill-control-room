@@ -1,6 +1,9 @@
-/** Saved drafts for Paddy Intake: one per user for New Paddy Intake, one per truck for Pending Unloads. */
+/** Saved drafts for Paddy Intake: one shared by the mill for New Paddy Intake, one per truck for Pending Unloads. */
 
-export const newIntakeDraftKey = (userId: string) => `new:${userId}`;
+/** New Paddy Intake boxes are one draft shared by the whole mill, so any login on any device sees them. */
+export const NEW_INTAKE_DRAFT_KEY = "new:mill";
+/** Also true for the older one-draft-per-user rows, which are still read and folded into the shared one. */
+export const isNewIntakeDraftKey = (key: string) => key.startsWith("new:");
 export const unloadDraftKey = (intakeId: string) => `unload:${intakeId}`;
 
 const CONTENT_FIELDS = [
@@ -52,4 +55,83 @@ export function pickUnloadForm<T extends Record<string, unknown>>(
     if (value !== "" && value != null) form[key] = value;
   }
   return { form: form as T, at: chosen?.at ?? 0 };
+}
+
+type IntakeBox = Record<string, unknown> & { id: string };
+
+const isBox = (box: unknown): box is IntakeBox =>
+  !!box && typeof box === "object" && typeof (box as { id?: unknown }).id === "string";
+
+/** Same content gives the same text, whatever order the database returns the fields in. */
+export function boxSignature(box: Record<string, unknown>): string {
+  return JSON.stringify(Object.keys(box).sort().map((key) => [key, box[key] ?? null]));
+}
+
+/** Every New Paddy Intake box saved to the mill, across the shared draft and older per-user ones. */
+export function newIntakeBoxesFromDrafts(
+  rows: ReadonlyArray<{ draft_key: string; data: unknown }> | null | undefined,
+): IntakeBox[] {
+  const seen = new Set<string>();
+  const out: IntakeBox[] = [];
+  const ordered = [...(rows ?? [])].sort(
+    (a, b) => Number(b.draft_key === NEW_INTAKE_DRAFT_KEY) - Number(a.draft_key === NEW_INTAKE_DRAFT_KEY),
+  );
+  for (const row of ordered) {
+    if (!isNewIntakeDraftKey(row.draft_key)) continue;
+    const boxes = (row.data as { boxes?: unknown } | null)?.boxes;
+    if (!Array.isArray(boxes)) continue;
+    for (const box of boxes) {
+      if (!isBox(box) || isBlankIntakeBox(box) || seen.has(box.id)) continue;
+      seen.add(box.id);
+      out.push(box);
+    }
+  }
+  return out;
+}
+
+/**
+ * Lines this device's boxes up with the boxes saved to the mill. `known` is what this device last
+ * saw saved (box id -> signature).
+ * - a saved box this device has never seen is added;
+ * - a saved box this device has not touched since takes the newer saved content;
+ * - a box this device is still typing in is left alone;
+ * - a box that was saved and is now gone (issued or removed on another device) is dropped;
+ * - a box this device removed is not brought back.
+ */
+export function syncIntakeBoxes<T extends { id: string } & Record<string, unknown>>(
+  local: T[],
+  saved: T[],
+  known: ReadonlyMap<string, string>,
+  first = false,
+): { boxes: T[]; known: Map<string, string>; added: number } {
+  const savedById = new Map(saved.map((box) => [box.id, box]));
+  const localIds = new Set(local.map((box) => box.id));
+  const fresh = saved.filter((box) => !localIds.has(box.id) && !known.has(box.id));
+  let boxes = local
+    .filter((box) => savedById.has(box.id) || !known.has(box.id))
+    .map((box) => {
+      const savedBox = savedById.get(box.id);
+      return savedBox && known.get(box.id) === boxSignature(box) ? savedBox : box;
+    });
+  if (first && fresh.length > 0) boxes = boxes.filter((box) => !isBlankIntakeBox(box));
+  boxes = [...boxes, ...fresh];
+  return {
+    boxes,
+    known: new Map(saved.map((box) => [box.id, boxSignature(box)])),
+    added: fresh.length,
+  };
+}
+
+/**
+ * The boxes to save to the mill: this device's filled-in boxes, plus boxes another device saved
+ * that this one has not seen yet. Boxes this device removed or issued are left out.
+ */
+export function mergeIntakeBoxesForSave<T extends { id: string } & Record<string, unknown>>(
+  local: T[],
+  saved: T[],
+  known: ReadonlyMap<string, string>,
+): T[] {
+  const mine = local.filter((box) => !isBlankIntakeBox(box));
+  const ids = new Set(mine.map((box) => box.id));
+  return [...mine, ...saved.filter((box) => !ids.has(box.id) && !known.has(box.id))];
 }

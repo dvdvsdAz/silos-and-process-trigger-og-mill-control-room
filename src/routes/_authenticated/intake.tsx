@@ -55,7 +55,10 @@ import { useBadgePresets } from "@/lib/use-badge-presets";
 import { buildTruckDirectory } from "@/lib/truck-suggestions";
 import {
   hasIntakeDraftContent,
-  newIntakeDraftKey,
+  NEW_INTAKE_DRAFT_KEY,
+  mergeIntakeBoxesForSave,
+  newIntakeBoxesFromDrafts,
+  syncIntakeBoxes,
   pickUnloadForm,
   unloadDraftKey,
   type UnloadDraft,
@@ -240,11 +243,13 @@ function Intake() {
     );
   };
   const addIssueBox = () => setIssueBoxes((boxes) => [...boxes, createIssueBox()]);
-  const removeIssueBox = (id: string) =>
-    setIssueBoxes((boxes) => {
-      if (boxes.length === 1) return boxes;
-      return boxes.filter((box) => box.id !== id);
-    });
+  const removeIssueBox = (id: string) => {
+    if (issueBoxes.length === 1) return;
+    const remaining = issueBoxes.filter((box) => box.id !== id);
+    setIssueBoxes(remaining);
+    // A box that was saved to the mill is removed there too, so it leaves the other devices.
+    if (knownSavedBoxes.current.has(id)) saveNewDraftToMill.mutate({ boxes: remaining });
+  };
 
   const [pendingComplete, setPendingComplete] = useState<any>(() =>
     loadDraft(PENDING_COMPLETE_KEY, null),
@@ -323,6 +328,9 @@ function Intake() {
       if (error) throw error;
       return data ?? [];
     },
+    // Another login or device may save a draft at any time.
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: true,
   });
   const findSavedDraft = (key: string) => (savedDrafts ?? []).find((row) => row.draft_key === key);
   const saveDraftToMill = useMutation({
@@ -349,17 +357,47 @@ function Intake() {
     },
     onError: (e: any) => toast.error(e.message),
   });
+  // New Paddy Intake boxes saved to the mill, as this device last saw them (box id -> signature).
+  const knownSavedBoxes = useRef<Map<string, string>>(new Map());
+  const saveNewDraftToMill = useMutation({
+    mutationFn: async (input: { boxes: any[]; notify?: boolean }) => {
+      const { data: rows, error: readError } = await typedSupabase
+        .from("intake_drafts")
+        .select("draft_key, data")
+        .like("draft_key", "new:%");
+      if (readError) throw readError;
+      const boxes = mergeIntakeBoxesForSave(
+        input.boxes,
+        newIntakeBoxesFromDrafts(rows),
+        knownSavedBoxes.current,
+      );
+      if (boxes.length > 0) {
+        const { error } = await typedSupabase.from("intake_drafts").upsert({
+          draft_key: NEW_INTAKE_DRAFT_KEY,
+          data: { boxes } as never,
+          updated_at: new Date().toISOString(),
+          updated_by: user?.id ?? null,
+        });
+        if (error) throw error;
+      }
+      // Older one-per-user drafts are now part of the shared one (or nothing is left to keep).
+      let stale = typedSupabase.from("intake_drafts").delete().like("draft_key", "new:%");
+      if (boxes.length > 0) stale = stale.neq("draft_key", NEW_INTAKE_DRAFT_KEY);
+      const { error: deleteError } = await stale;
+      if (deleteError) throw deleteError;
+    },
+    onSuccess: (_data, input) => {
+      qc.invalidateQueries({ queryKey: ["intake-drafts"] });
+      if (input.notify) toast.success(t("Draft saved"));
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
   const saveNewIntakeDraft = () => {
-    if (!user) return;
     if (!hasIntakeDraftContent(issueBoxes)) {
       toast.error(t("Nothing to save yet"));
       return;
     }
-    saveDraftToMill.mutate({
-      key: newIntakeDraftKey(user.id),
-      data: { boxes: issueBoxes },
-      notify: true,
-    });
+    saveNewDraftToMill.mutate({ boxes: issueBoxes, notify: true });
   };
   const saveUnloadDraft = (intakeId: string) =>
     saveDraftToMill.mutate({
@@ -367,17 +405,24 @@ function Intake() {
       data: { form: completeForm },
       notify: true,
     });
-  const restoredNewDraft = useRef(false);
+  // Keep this device's boxes in step with what any login has saved to the mill.
+  const firstDraftSync = useRef(true);
   useEffect(() => {
-    if (restoredNewDraft.current || !user || !savedDraftsLoaded) return;
-    restoredNewDraft.current = true;
-    const boxes = (findSavedDraft(newIntakeDraftKey(user.id))?.data as any)?.boxes;
-    if (hasIntakeDraftContent(boxes) && !hasIntakeDraftContent(issueBoxes)) {
-      setIssueBoxes(boxes);
-      toast.info(t("Saved draft restored"));
-    }
+    if (!savedDraftsLoaded) return;
+    const first = firstDraftSync.current;
+    firstDraftSync.current = false;
+    const result = syncIntakeBoxes<any>(
+      issueBoxes,
+      newIntakeBoxesFromDrafts(savedDrafts),
+      knownSavedBoxes.current,
+      first,
+    );
+    knownSavedBoxes.current = result.known;
+    const next = result.boxes.length > 0 ? result.boxes : [createIssueBox()];
+    if (JSON.stringify(next) !== JSON.stringify(issueBoxes)) setIssueBoxes(next);
+    if (result.added > 0) toast.info(t("Saved draft restored"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, savedDraftsLoaded]);
+  }, [savedDrafts, savedDraftsLoaded]);
 
   const { data: agencies } = useQuery({
     queryKey: ["govt-agencies"],
@@ -844,12 +889,8 @@ function Intake() {
     onSuccess: (b, entry) => {
       toast.success(t("Batch {batch_number} issued to unload", { batch_number: b.batch_number }));
       qc.invalidateQueries({ refetchType: "all" });
-      if (user && findSavedDraft(newIntakeDraftKey(user.id))) {
-        const remaining = issueBoxes.filter((box) => box.id !== entry?.id);
-        saveDraftToMill.mutate({
-          key: newIntakeDraftKey(user.id),
-          data: hasIntakeDraftContent(remaining) ? { boxes: remaining } : null,
-        });
+      if (entry?.id && knownSavedBoxes.current.has(entry.id)) {
+        saveNewDraftToMill.mutate({ boxes: issueBoxes.filter((box) => box.id !== entry.id) });
       }
       if (entry?.id && entry.id === (form as any).id) {
         setForm({ ...defaultForm, intake_date: new Date().toISOString().slice(0, 10) });
@@ -1403,7 +1444,7 @@ function Intake() {
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={saveDraftToMill.isPending}
+                          disabled={saveNewDraftToMill.isPending}
                           onClick={saveNewIntakeDraft}
                         >
                           {t("Save Draft")}
@@ -1772,7 +1813,7 @@ function Intake() {
                         type="button"
                         size="lg"
                         variant="outline"
-                        disabled={saveDraftToMill.isPending}
+                        disabled={saveNewDraftToMill.isPending}
                         onClick={saveNewIntakeDraft}
                       >
                         {t("Save Draft")}
