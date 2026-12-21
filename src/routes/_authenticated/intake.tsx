@@ -58,6 +58,7 @@ import {
   NEW_INTAKE_DRAFT_KEY,
   mergeIntakeBoxesForSave,
   newIntakeBoxesFromDrafts,
+  stampDraftBoxes,
   syncIntakeBoxes,
   pickUnloadForm,
   unloadDraftKey,
@@ -359,10 +360,20 @@ function Intake() {
         .select("draft_key, data")
         .like("draft_key", "new:%");
       if (readError) throw readError;
-      const boxes = mergeIntakeBoxesForSave(
-        input.boxes,
-        newIntakeBoxesFromDrafts(rows),
-        knownSavedBoxes.current,
+      const savedBoxes = newIntakeBoxesFromDrafts(rows);
+      const { data: me } = user?.id
+        ? await typedSupabase
+            .from("profiles")
+            .select("full_name, username, email")
+            .eq("id", user.id)
+            .maybeSingle()
+        : { data: null };
+      const who = me?.full_name || me?.username || me?.email || user?.email || "";
+      const boxes = stampDraftBoxes(
+        mergeIntakeBoxesForSave(input.boxes, savedBoxes, knownSavedBoxes.current),
+        savedBoxes,
+        who,
+        new Date().toISOString(),
       );
       if (boxes.length > 0) {
         const { error } = await typedSupabase.from("intake_drafts").upsert({
@@ -378,8 +389,19 @@ function Intake() {
       if (boxes.length > 0) stale = stale.neq("draft_key", NEW_INTAKE_DRAFT_KEY);
       const { error: deleteError } = await stale;
       if (deleteError) throw deleteError;
+      return boxes;
     },
-    onSuccess: (_data, input) => {
+    onSuccess: (saved, input) => {
+      // Show who saved it and when straight away, without changing anything typed since.
+      const stamps = new Map((saved as any[]).map((box) => [box.id, box]));
+      setIssueBoxes((boxes) =>
+        boxes.map((box) => {
+          const stamp = stamps.get(box.id);
+          return stamp && !box.draft_saved_at
+            ? { ...box, draft_saved_at: stamp.draft_saved_at, draft_saved_by: stamp.draft_saved_by }
+            : box;
+        }),
+      );
       qc.invalidateQueries({ queryKey: ["intake-drafts"] });
       if (input.notify) toast.success(t("Draft saved"));
     },
@@ -1433,8 +1455,15 @@ function Intake() {
                 {issueBoxes.map((box, index) => (
                   <div key={box.id} className="rounded-xl border border-border bg-muted/20 p-4">
                     <div className="mb-4 flex items-center justify-between gap-2">
-                      <div className="text-base font-semibold">
-                        {t("Issue to Unload")}{' '}{index === 0 ? "1" : index + 1}
+                      <div className="min-w-0">
+                        <div className="text-base font-semibold">
+                          {t("Issue to Unload")}{' '}{index === 0 ? "1" : index + 1}
+                        </div>
+                        {box.draft_saved_at && (
+                          <div className="text-xs text-muted-foreground">
+                            {t("Saved by")}{' '}{box.draft_saved_by || "—"}{' · '}{fmtDateTime(box.draft_saved_at)}
+                          </div>
+                        )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <Button

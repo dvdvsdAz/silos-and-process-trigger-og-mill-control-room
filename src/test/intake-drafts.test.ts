@@ -6,6 +6,7 @@ import {
   mergeIntakeBoxesForSave,
   newIntakeBoxesFromDrafts,
   pickUnloadForm,
+  stampDraftBoxes,
   syncIntakeBoxes,
 } from "@/lib/intake-drafts";
 import { addDraftOwners, addDraftTrucks, buildTruckDirectory } from "@/lib/truck-suggestions";
@@ -129,5 +130,14 @@ describe("suggestions from drafts", () => {
       { id: "b2", owner_name: "jagan" },
     ]);
     expect(list.map((row) => row.name)).toEqual(["Suresh", "Jagan"]);
+  });
+});
+
+describe("who first saved a draft", () => {
+  it("marks a box on its first save and never changes the mark later", () => {
+    const first = stampDraftBoxes([{ id: "b1", truck_number: "TS1" }], [], "Ravi", "2026-12-21T10:00:00Z");
+    expect(first[0]).toMatchObject({ draft_saved_by: "Ravi", draft_saved_at: "2026-12-21T10:00:00Z" });
+    const again = stampDraftBoxes([{ id: "b1", truck_number: "TS2" }], first, "Suresh", "2026-12-21T11:00:00Z");
+    expect(again[0]).toMatchObject({ truck_number: "TS2", draft_saved_by: "Ravi", draft_saved_at: "2026-12-21T10:00:00Z" });
   });
 });

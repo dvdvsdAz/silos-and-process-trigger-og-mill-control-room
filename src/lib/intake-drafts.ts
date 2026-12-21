@@ -135,3 +135,24 @@ export function mergeIntakeBoxesForSave<T extends { id: string } & Record<string
   const ids = new Set(mine.map((box) => box.id));
   return [...mine, ...saved.filter((box) => !ids.has(box.id) && !known.has(box.id))];
 }
+
+/**
+ * Marks each box with who first pressed Save Draft on it and when. A box that already carries the
+ * mark, on this device or in the copy saved to the mill, keeps it: later saves never change it.
+ */
+export function stampDraftBoxes<T extends { id: string } & Record<string, unknown>>(
+  boxes: T[],
+  saved: ReadonlyArray<{ id: string } & Record<string, unknown>>,
+  who: string,
+  now: string,
+): T[] {
+  const savedById = new Map(saved.map((box) => [box.id, box]));
+  return boxes.map((box) => {
+    const first = [savedById.get(box.id), box].find((entry) => entry?.["draft_saved_at"]);
+    return {
+      ...box,
+      draft_saved_at: first ? first["draft_saved_at"] : now,
+      draft_saved_by: first ? (first["draft_saved_by"] ?? "") : who,
+    };
+  });
+}
