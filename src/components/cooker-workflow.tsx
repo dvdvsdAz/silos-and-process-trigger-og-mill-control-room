@@ -1705,10 +1705,11 @@ export function CookerWorkflow({
     [batches, driedBatches, dryerUnloadEvents, sourceSiloIds],
   );
   // A heads-up when this machine is not the next step in the process's planned route. Never a block.
-  const routeNotices = useRouteNotices(
+  const routeWarning = useRouteNotices(
     selectedSourceBatches.map((item: any) => ({ batchId: sourceBatchId(item), process: item.process })),
     equipment === "boiler" ? "boil" : "steam",
   );
+  const routeNotices = routeWarning.messages;
   const selectedCurrentSourceBatches = useMemo(() => {
     const latestBySilo = new Map<string, any>();
 
@@ -2018,7 +2019,8 @@ export function CookerWorkflow({
 
   // A heads-up when the machine already holds different grain. Never a block.
   const mismatchGuard = useMismatchGuard();
-  const issueChecked = () =>
+  // `muteRoute` turns off further route warnings for these batches once the issue has gone through.
+  const issueChecked = (muteRoute = false) =>
     mismatchGuard.run(
       {
         movement: equipment === "boiler" ? "Silo to Boiler" : "Silo to Cooker",
@@ -2049,7 +2051,11 @@ export function CookerWorkflow({
           },
         ],
       },
-      () => issue(),
+      async () => {
+        const result = await issue();
+        if (muteRoute && (result as unknown) !== false) routeWarning.mute();
+        return result;
+      },
     );
 
   const completeIssue = async (operationId: string) => {
@@ -4442,7 +4448,17 @@ export function CookerWorkflow({
             <Button className="thumb-bar" onClick={() => void issueChecked()}>
               {routeNotices.length > 0 ? "Issue anyway" : "Confirm Issue"}
             </Button>
+            {routeWarning.canMute && (
+              <Button variant="secondary" onClick={() => void issueChecked(true)}>
+                {"Issue & don't warn again for this batch"}
+              </Button>
+            )}
           </DialogFooter>
+          {routeWarning.canMute && (
+            <p className="text-xs text-muted-foreground">
+              Turning the warnings off for this batch alerts the Owner.
+            </p>
+          )}
         </DialogContent>
       </Dialog>
       <CookerAnalysisDialog

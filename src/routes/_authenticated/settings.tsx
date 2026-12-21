@@ -183,7 +183,7 @@ function MismatchAlertsCard() {
       const { data, error } = await supabase
         .from("mill_settings")
         .select(
-          "alert_variety_mismatch, alert_process_mismatch, alert_process_done_mismatch, time_check_dry, time_check_boil, time_check_steam, time_tolerance_dry_min, time_tolerance_boil_min, time_tolerance_steam_min, first_dry_matters",
+          "alert_variety_mismatch, alert_process_mismatch, alert_process_done_mismatch, time_check_dry, time_check_boil, time_check_steam, time_tolerance_dry_min, time_tolerance_boil_min, time_tolerance_steam_min, first_dry_matters, alert_route_departure",
         )
         .eq("id", 1)
         .maybeSingle();
@@ -237,6 +237,33 @@ function MismatchAlertsCard() {
       toast.success(t("Time setting saved"));
     },
     onError: () => toast.error(t("The time setting could not be saved.")),
+  });
+
+  const { data: routeEvents = [] } = useQuery({
+    queryKey: ["route-departure-events"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("route_departure_events")
+        .select("id, created_at, created_by_name, next_step, notices")
+        .eq("muted", true)
+        .order("created_at", { ascending: false })
+        .limit(10);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const saveRouteAlert = useMutation({
+    mutationFn: async (on: boolean) => {
+      const { error } = await supabase
+        .from("mill_settings")
+        .upsert({ id: 1, alert_route_departure: on }, { onConflict: "id" });
+      if (error) throw error;
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["mill-settings-mismatch-alerts"] });
+      toast.success(t("Route alert setting saved"));
+    },
+    onError: () => toast.error(t("The route alert setting could not be saved.")),
   });
 
   const saveFirstDry = useMutation({
@@ -339,8 +366,40 @@ function MismatchAlertsCard() {
           onCheckedChange={(on) => saveFirstDry.mutate(on)}
         />
       </label>
+      <h3 className="mt-5 text-sm font-semibold">{t("Planned route warnings")}</h3>
+      <label className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md border border-border p-3">
+        <span className="min-w-0">
+          <span className="block text-sm font-medium">{t("Alert when route warnings are turned off")}</span>
+          <span className="block text-xs text-muted-foreground">
+            {t(
+              "When someone goes past a planned route warning with \"Issue & don't warn again for this batch\", that batch shows no more route warnings and the Owner is alerted.",
+            )}
+          </span>
+        </span>
+        <Switch
+          aria-label={t("Alert when route warnings are turned off")}
+          checked={settings?.alert_route_departure ?? true}
+          disabled={!isOwner || saveRouteAlert.isPending}
+          onCheckedChange={(on) => saveRouteAlert.mutate(on)}
+        />
+      </label>
       {!isOwner && (
         <p className="mt-3 text-xs text-muted-foreground">{t("Only the Owner can change these alerts.")}</p>
+      )}
+      <h3 className="mt-5 text-sm font-semibold">{t("Latest route warnings turned off")}</h3>
+      {routeEvents.length === 0 ? (
+        <p className="mt-1 text-sm text-muted-foreground">{t("None recorded yet.")}</p>
+      ) : (
+        <ul className="mt-2 grid gap-2 text-sm">
+          {routeEvents.map((event) => (
+            <li key={event.id} className="rounded-md border border-border p-2">
+              <div className="text-xs text-muted-foreground">
+                {event.created_by_name || t("Staff")} · {fmtDateTime(event.created_at)}
+              </div>
+              <div className="mt-1 text-xs">{event.notices.join(" ")}</div>
+            </li>
+          ))}
+        </ul>
       )}
       <h3 className="mt-5 text-sm font-semibold">{t("Latest mismatches let through")}</h3>
       {events.length === 0 ? (

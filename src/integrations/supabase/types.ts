@@ -2301,6 +2301,7 @@ export type Database = {
         Row: {
           alert_process_done_mismatch: boolean
           alert_process_mismatch: boolean
+          alert_route_departure: boolean
           alert_variety_mismatch: boolean
           first_dry_matters: boolean
           id: number
@@ -2320,6 +2321,7 @@ export type Database = {
         Insert: {
           alert_process_done_mismatch?: boolean
           alert_process_mismatch?: boolean
+          alert_route_departure?: boolean
           alert_variety_mismatch?: boolean
           first_dry_matters?: boolean
           id?: number
@@ -2338,6 +2340,7 @@ export type Database = {
         Update: {
           alert_process_done_mismatch?: boolean
           alert_process_mismatch?: boolean
+          alert_route_departure?: boolean
           alert_variety_mismatch?: boolean
           first_dry_matters?: boolean
           id?: number
@@ -3784,6 +3787,43 @@ export type Database = {
           },
         ]
       }
+      route_departure_events: {
+        Row: {
+          batch_ids: string[]
+          created_at: string
+          created_by: string
+          created_by_name: string
+          id: string
+          muted: boolean
+          next_step: string
+          notices: string[]
+          notified: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          batch_ids: string[]
+          created_at?: string
+          created_by: string
+          created_by_name?: string
+          id?: string
+          muted?: boolean
+          next_step: string
+          notices?: string[]
+          notified?: boolean
+        }
+        Update: {
+          batch_ids?: string[]
+          created_at?: string
+          created_by?: string
+          created_by_name?: string
+          id?: string
+          muted?: boolean
+          next_step?: string
+          notices?: string[]
+          notified?: boolean
+        }
+        Relationships: []
+      }
       sales: {
         Row: {
           agency_id: string | null
@@ -4483,6 +4523,10 @@ export type Database = {
         Args: { p_batch_id: string; p_depth?: number }
         Returns: Json[]
       }
+      batch_lineage_ids: {
+        Args: { p_batch_id: string; p_depth?: number }
+        Returns: string[]
+      }
       batch_process_seconds: {
         Args: { p_batch_id: string; p_depth?: number }
         Returns: {
@@ -4891,6 +4935,10 @@ export type Database = {
           process: string
           variety: string
         }[]
+      }
+      route_muted_batches: {
+        Args: { p_batch_ids: string[] }
+        Returns: string[]
       }
       start_cooking:
         | { Args: { p_cooker_operation_id: string }; Returns: boolean }

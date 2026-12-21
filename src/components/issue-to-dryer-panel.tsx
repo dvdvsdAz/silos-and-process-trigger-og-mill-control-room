@@ -418,13 +418,14 @@ export function IssueToDryerPanel() {
     new Set(selectedSiloInventory.map((entry: any) => entry.lotNumber).filter(Boolean)),
   );
   // A heads-up when drying is not the next step in the process's planned route. Never a block.
-  const routeNotices = useRouteNotices(
+  const routeWarning = useRouteNotices(
     selectedSiloInventory.map((entry: any) => ({
       batchId: entry.sourceBatchId || entry.batchId || null,
       process: entry.processStage,
     })),
     "dry",
   );
+  const routeNotices = routeWarning.messages;
   const [routeConfirmOpen, setRouteConfirmOpen] = useState(false);
 
   const toggle = (items: Selection[], setItems: (items: Selection[]) => void, item: any) => {
@@ -565,7 +566,8 @@ export function IssueToDryerPanel() {
   });
   // A heads-up when a selected dryer already holds different grain. Never a block.
   const mismatchGuard = useMismatchGuard();
-  const issueChecked = () =>
+  // `muteRoute` turns off further route warnings for these batches once the issue has gone through.
+  const issueChecked = (muteRoute = false) =>
     mismatchGuard.run(
       {
         movement: "Silo to Dryer",
@@ -589,7 +591,10 @@ export function IssueToDryerPanel() {
             })),
         })),
       },
-      () => issue.mutateAsync(),
+      async () => {
+        await issue.mutateAsync();
+        if (muteRoute) routeWarning.mute();
+      },
     );
   const complete = useMutation({
     mutationFn: async (batch: any) => {
@@ -1097,7 +1102,23 @@ export function IssueToDryerPanel() {
             >
               {t("Issue anyway")}
             </Button>
+            {routeWarning.canMute && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setRouteConfirmOpen(false);
+                  void issueChecked(true);
+                }}
+              >
+                {t("Issue & don't warn again for this batch")}
+              </Button>
+            )}
           </DialogFooter>
+          {routeWarning.canMute && (
+            <p className="text-xs text-muted-foreground">
+              {t("Turning the warnings off for this batch alerts the Owner.")}
+            </p>
+          )}
         </DialogContent>
       </Dialog>
       <Dialog
