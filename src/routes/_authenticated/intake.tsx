@@ -1398,15 +1398,26 @@ function Intake() {
                       <div className="text-base font-semibold">
                         {t("Issue to Unload")}{' '}{index === 0 ? "1" : index + 1}
                       </div>
-                      {issueBoxes.length > 1 && (
+                      <div className="flex shrink-0 items-center gap-2">
                         <Button
                           type="button"
-                          variant="ghost"
                           size="sm"
-                          onClick={() => removeIssueBox(box.id)}
+                          variant="outline"
+                          disabled={saveDraftToMill.isPending}
+                          onClick={saveNewIntakeDraft}
                         >
-                          {t("Remove")}</Button>
-                      )}
+                          {t("Save Draft")}
+                        </Button>
+                        {issueBoxes.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => removeIssueBox(box.id)}
+                          >
+                            {t("Remove")}</Button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="space-y-3">
@@ -1919,8 +1930,20 @@ function Intake() {
                     </div>
                     {isOpen && (
                       <div className="rounded-lg border border-border p-4 mt-4 bg-background">
-                        <div className="text-sm font-semibold mb-3">
-                          {t("Complete Unload for")}{' '}{item.paddy_batches?.batch_number}
+                        <div className="mb-3 flex items-center justify-between gap-2">
+                          <div className="min-w-0 text-sm font-semibold">
+                            {t("Complete Unload for")}{' '}{item.paddy_batches?.batch_number}
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            className="shrink-0"
+                            disabled={saveDraftToMill.isPending}
+                            onClick={() => saveUnloadDraft(item.id)}
+                          >
+                            {t("Save Draft")}
+                          </Button>
                         </div>
                         {!unloadStarted ? (
                           <div className="space-y-3">

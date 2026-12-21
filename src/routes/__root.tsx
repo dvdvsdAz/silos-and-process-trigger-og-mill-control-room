@@ -150,6 +150,16 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
 
+  // Scrolling over a focused number field would change the typed number; let go of the field so the page scrolls instead.
+  useEffect(() => {
+    const onWheel = () => {
+      const el = document.activeElement;
+      if (el instanceof HTMLInputElement && el.type === "number") el.blur();
+    };
+    document.addEventListener("wheel", onWheel, { passive: true, capture: true });
+    return () => document.removeEventListener("wheel", onWheel, { capture: true });
+  }, []);
+
   // Sign-in and sign-out change what every screen may show.
   useEffect(() => {
     const {
