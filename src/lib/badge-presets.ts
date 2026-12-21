@@ -159,5 +159,5 @@ export function removeBadge(current: BadgeValue[], value: BadgeValue): BadgeValu
 
 export function badgeLabel(key: BadgeKey, value: BadgeValue): string {
   const kind = badgeGroup(key).kind;
-  return kind === "percent" ? `${value}%` : kind === "step" ? `+${value}` : String(value);
+  return kind === "step" ? `+${value}` : String(value);
 }

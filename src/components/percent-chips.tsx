@@ -42,7 +42,7 @@ export function PercentChips({
     <ChipRow
       onPick={onPick}
       chips={options.map((option) => ({
-        label: `${option}%`,
+        label: String(option),
         value: String(option),
         active: current === option,
       }))}
