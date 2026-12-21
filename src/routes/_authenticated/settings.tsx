@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Lock, Trash2, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
@@ -28,11 +28,23 @@ import {
   STEP_EQUIPMENT,
   type ProcessStep,
   addProcess,
+  PROCESS_LOCKED,
   canSwitchOff,
+  deleteProcess,
   renameProcess,
   type MillProcess,
 } from "@/lib/processes";
-import { useProcesses } from "@/lib/use-processes";
+import { useProcesses, useProcessUsage } from "@/lib/use-processes";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 export const Route = createFileRoute("/_authenticated/settings")({
   head: () => ({ meta: [{ title: "Settings — Rice Mill Ops" }] }),
@@ -213,6 +225,7 @@ function ProcessesCard() {
   const { t } = useLanguage();
   const queryClient = useQueryClient();
   const { processes } = useProcesses();
+  const usage = useProcessUsage();
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const full = processes.length >= PROCESS_LIMIT;
@@ -221,8 +234,19 @@ function ProcessesCard() {
     mutationFn: async (
       action:
         | { kind: "add"; process: MillProcess }
-        | { kind: "change"; changes: Array<{ key: string; change: ProcessChange }> },
+        | { kind: "change"; changes: Array<{ key: string; change: ProcessChange }> }
+        | { kind: "delete"; key: string },
     ) => {
+      if (action.kind === "delete") {
+        const { data: removed, error: failure } = await supabase
+          .from("mill_processes")
+          .delete()
+          .eq("process_key", action.key)
+          .select("process_key");
+        if (failure) throw failure;
+        if (!removed || removed.length === 0) throw new Error("not saved");
+        return;
+      }
       const { data: session } = await supabase.auth.getUser();
       const updated_by = session.user?.id ?? null;
       if (action.kind === "add") {
@@ -254,8 +278,15 @@ function ProcessesCard() {
       await queryClient.invalidateQueries();
       toast.success(t("Processes saved"));
     },
-    onError: () =>
-      toast.error(t("Could not save the processes. Check that you have the Settings tab.")),
+    onError: async (failure: { code?: string }) => {
+      // The database refuses a rename or delete once a record carries the process.
+      if (failure?.code === "23514" || failure?.code === "23503") {
+        await queryClient.invalidateQueries();
+        toast.error(t(PROCESS_LOCKED));
+        return;
+      }
+      toast.error(t("Could not save the processes. Check that you have the Settings tab."));
+    },
   });
 
   function add() {
@@ -289,7 +320,7 @@ function ProcessesCard() {
       </h2>
       <p className="mb-3 text-sm text-muted-foreground">
         {t(
-          "The kinds of rice your mill makes. These names and this order are used in every process list and tab. Renaming keeps earlier records; switching one off hides it from new entries. A planned route is optional: it only shows a notice and never stops a batch.",
+          "The kinds of rice your mill makes. These names and this order are used in every process list and tab. Once anything is recorded against a process its name is fixed and it cannot be deleted; switching it off hides it from new entries while its records stay visible everywhere. A planned route is optional: it only shows a notice and never stops a batch.",
         )}
       </p>
       <Card className="p-4">
@@ -299,6 +330,8 @@ function ProcessesCard() {
               key={process.key}
               process={process}
               processes={processes}
+              records={usage ? (usage[process.key] ?? 0) : null}
+              onDelete={() => save.mutate({ kind: "delete", key: process.key })}
               busy={save.isPending}
               canMoveUp={index > 0}
               canMoveDown={index < processes.length - 1}
@@ -347,6 +380,8 @@ function ProcessesCard() {
 function ProcessRow({
   process,
   processes,
+  records,
+  onDelete,
   busy,
   canMoveUp,
   canMoveDown,
@@ -355,6 +390,9 @@ function ProcessRow({
 }: {
   process: MillProcess;
   processes: MillProcess[];
+  /** Records carrying this process; null while the count is loading. */
+  records: number | null;
+  onDelete: () => void;
   busy: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -364,10 +402,13 @@ function ProcessRow({
   const { t } = useLanguage();
   const [name, setName] = useState(process.name);
   const [error, setError] = useState<string | null>(null);
-  const changed = name.trim() !== process.name;
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const locked = records === null || records > 0;
+  const changed = !locked && name.trim() !== process.name;
+  const removable = records !== null && deleteProcess(processes, process.key, records);
 
   function rename() {
-    const result = renameProcess(processes, process.key, name);
+    const result = renameProcess(processes, process.key, name, records ?? 1);
     if (!result.ok) {
       setError(result.error);
       return;
@@ -388,9 +429,10 @@ function ProcessRow({
       >
         <Input
           aria-label={`${t("Process name")}: ${process.name}`}
-          value={name}
+          value={locked ? process.name : name}
           maxLength={PROCESS_NAME_MAX}
           disabled={busy}
+          readOnly={locked}
           className={process.active ? "font-semibold" : "font-semibold text-muted-foreground"}
           onChange={(event) => {
             setName(event.target.value);
@@ -430,7 +472,21 @@ function ProcessRow({
           {t(error)}
         </p>
       )}
-      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+      {records !== null && records > 0 && (
+        <p className="mt-2 flex items-start gap-1.5 text-sm text-muted-foreground">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {records} {t(records === 1 ? "record uses this process." : "records use this process.")}{" "}
+            {t("Its name is fixed and it cannot be deleted. Switch it off to stop new entries.")}
+          </span>
+        </p>
+      )}
+      {records === 0 && (
+        <p className="mt-2 text-sm text-muted-foreground">
+          {t("Nothing is recorded against this process yet, so it can be renamed or deleted.")}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm">
         <label className="flex items-center gap-2">
           <Switch
             aria-label={`${t("In use")}: ${process.name}`}
@@ -440,7 +496,47 @@ function ProcessRow({
           />
           {t("In use")}
         </label>
+        {removable && removable.ok && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-destructive hover:text-destructive"
+            aria-label={`${t("Delete")}: ${process.name}`}
+            disabled={busy}
+            onClick={() => setConfirmDelete(true)}
+          >
+            <Trash2 className="mr-1 h-4 w-4" />
+            {t("Delete")}
+          </Button>
+        )}
+        {removable && !removable.ok && records === 0 && (
+          <span className="text-muted-foreground">{t(removable.error)}</span>
+        )}
       </div>
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("Delete")} {process.name}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("Nothing is recorded against this process. It will be removed from every list.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmDelete(false);
+                onDelete();
+              }}
+            >
+              {t("Delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <div className="mt-3 border-t border-border pt-3 text-sm">
         <div className="font-medium">
           {t("Planned route")}{" "}

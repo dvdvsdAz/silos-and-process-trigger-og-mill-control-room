@@ -4667,6 +4667,14 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: undefined
       }
+      mill_process_token: { Args: { p_value: string }; Returns: string }
+      mill_process_usage: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          process_key: string
+          record_count: number
+        }[]
+      }
       next_batch_number: { Args: Record<PropertyKey, never>; Returns: string }
       next_dryer_run_number: {
         Args: { p_dried_plant_batch_id: string; p_dryer_id: string }

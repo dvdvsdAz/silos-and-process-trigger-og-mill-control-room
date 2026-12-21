@@ -25,3 +25,24 @@ export function useProcesses(): { processes: MillProcess[]; loaded: boolean } {
   });
   return { processes: data ?? getProcesses(), loaded: !isPending };
 }
+
+export const PROCESS_USAGE_QUERY_KEY = ["mill-process-usage"] as const;
+
+/**
+ * How many records carry each process, by process key. `null` until it has loaded:
+ * treat a process as having records until the count is known.
+ */
+export function useProcessUsage(): Record<string, number> | null {
+  const { data } = useQuery({
+    queryKey: PROCESS_USAGE_QUERY_KEY,
+    staleTime: 0,
+    queryFn: async () => {
+      const { data: rows, error } = await supabase.rpc("mill_process_usage");
+      if (error) throw error;
+      const usage: Record<string, number> = {};
+      for (const row of rows ?? []) usage[row.process_key] = Number(row.record_count);
+      return usage;
+    },
+  });
+  return data ?? null;
+}

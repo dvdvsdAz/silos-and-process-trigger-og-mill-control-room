@@ -260,10 +260,21 @@ export function addProcess(list: MillProcess[], input: string): ProcessEditResul
   };
 }
 
-/** Renames a process; its saved value stays, and the old name still finds it. */
-export function renameProcess(list: MillProcess[], key: string, input: string): ProcessEditResult {
+export const PROCESS_LOCKED = "This process has records against it, so it cannot be renamed or deleted.";
+
+/**
+ * Renames a process; its saved value stays, and the old name still finds it.
+ * `records` is how many records carry the process: once there is one, the name is fixed.
+ */
+export function renameProcess(
+  list: MillProcess[],
+  key: string,
+  input: string,
+  records = 0,
+): ProcessEditResult {
   const process = list.find((entry) => entry.key === key);
   if (!process) return { ok: false, error: "This process no longer exists." };
+  if (records > 0) return { ok: false, error: PROCESS_LOCKED };
   const name = cleanName(input);
   if (!name) return { ok: false, error: "Type a name for the process." };
   if (name.length > PROCESS_NAME_MAX) return { ok: false, error: "Use a shorter name (30 letters at most)." };
@@ -275,6 +286,20 @@ export function renameProcess(list: MillProcess[], key: string, input: string): 
       ? process.aliases
       : [...process.aliases, oldToken];
   return { ok: true, process: { ...process, name, aliases } };
+}
+
+/**
+ * Whether a process may be deleted: only when nothing is recorded against it, and
+ * never the last one. A process with records is switched off instead.
+ */
+export function deleteProcess(list: MillProcess[], key: string, records: number): ProcessEditResult {
+  const process = list.find((entry) => entry.key === key);
+  if (!process) return { ok: false, error: "This process no longer exists." };
+  if (records > 0) return { ok: false, error: PROCESS_LOCKED };
+  if (list.length <= 1) return { ok: false, error: "Keep at least one process." };
+  if (process.active && !canSwitchOff(list, key))
+    return { ok: false, error: "Switch another process on before deleting this one." };
+  return { ok: true, process };
 }
 
 /** True when this process may be switched off: one process must stay in use. */

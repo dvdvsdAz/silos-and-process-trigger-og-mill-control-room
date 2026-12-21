@@ -3,6 +3,7 @@ import {
   DEFAULT_PROCESSES,
   addProcess,
   canSwitchOff,
+  deleteProcess,
   defaultProcessKey,
   processKey,
   processLabel,
@@ -55,6 +56,17 @@ describe("mill processes", () => {
     expect(processOptions().some((o) => o.value === "raw rice")).toBe(false);
     expect(defaultProcessKey()).toBe("steam rice");
     expect(processLabel("raw rice")).toBe("Raw rice");
+  });
+
+  it("fixes the name of a process once a record carries it, and frees it when none does", () => {
+    expect(renameProcess(DEFAULT_PROCESSES, "boiled", "Usna", 1).ok).toBe(false);
+    expect(renameProcess(DEFAULT_PROCESSES, "boiled", "Usna", 0).ok).toBe(true);
+  });
+
+  it("deletes a process only when nothing is recorded against it", () => {
+    expect(deleteProcess(DEFAULT_PROCESSES, "boiled", 3).ok).toBe(false);
+    expect(deleteProcess(DEFAULT_PROCESSES, "boiled", 0).ok).toBe(true);
+    expect(deleteProcess(DEFAULT_PROCESSES.slice(0, 1), "raw rice", 0).ok).toBe(false);
   });
 
   it("always keeps one process in use", () => {
