@@ -537,6 +537,7 @@ function Production() {
   };
 
   const recordProduction = useMutation({
+    onError: (e: any) => toast.error(e?.message || t("Could not issue to production")),
     mutationFn: async () => {
       const selectedIssueContext = displayedIssuedItems.find((it: any) => it.key === productionRows[0]?.key) ?? null;
       const selectedIssueId = selectedIssueContext?.items?.[0]?.id ?? null;
