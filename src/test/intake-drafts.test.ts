@@ -8,7 +8,7 @@ import {
   pickUnloadForm,
   syncIntakeBoxes,
 } from "@/lib/intake-drafts";
-import { buildTruckDirectory } from "@/lib/truck-suggestions";
+import { addDraftOwners, addDraftTrucks, buildTruckDirectory } from "@/lib/truck-suggestions";
 
 describe("truck suggestions", () => {
   it("suggests a truck whose owner is saved as a supplier", () => {
@@ -105,5 +105,29 @@ describe("New Paddy Intake drafts shared across logins and devices", () => {
     const known = new Map([["a", boxSignature(a)]]);
     expect(syncIntakeBoxes([blank], [a], known).boxes).toEqual([blank]);
     expect(mergeIntakeBoxesForSave([blank], [a, b], known)).toEqual([b]);
+  });
+});
+
+describe("suggestions from drafts", () => {
+  const known = [{ id: "p1", truck_number: "TS08EW8399", owner_name: "Jagan", owner_number: "7702077020" }];
+
+  it("suggests a truck and truck owner that are only in a draft", () => {
+    const list = addDraftTrucks(known, [
+      { id: "b1", truck_number: "AP09AB1111", truck_owner_name: "Ravi", truck_owner_number: "9000000000" },
+    ]);
+    expect(list[0]).toEqual({ id: "", truck_number: "AP09AB1111", owner_name: "Ravi", owner_number: "9000000000" });
+    expect(list).toHaveLength(2);
+  });
+
+  it("does not repeat a truck the mill already knows", () => {
+    expect(addDraftTrucks(known, [{ id: "b1", truck_number: "ts08 ew 8399", truck_owner_name: "jagan" }])).toEqual(known);
+  });
+
+  it("suggests a paddy owner that is only in a draft", () => {
+    const list = addDraftOwners([{ id: "p1", name: "Jagan" }], [
+      { id: "b1", owner_name: "Suresh", owner_contact_no: "9111111111" },
+      { id: "b2", owner_name: "jagan" },
+    ]);
+    expect(list.map((row) => row.name)).toEqual(["Suresh", "Jagan"]);
   });
 });

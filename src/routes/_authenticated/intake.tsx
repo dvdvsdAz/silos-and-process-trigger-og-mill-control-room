@@ -52,7 +52,7 @@ import {
 } from "@/lib/lot-suggestions";
 import { sameBadgeText } from "@/lib/badge-presets";
 import { useBadgePresets } from "@/lib/use-badge-presets";
-import { buildTruckDirectory } from "@/lib/truck-suggestions";
+import { addDraftOwners, addDraftTrucks, buildTruckDirectory } from "@/lib/truck-suggestions";
 import {
   hasIntakeDraftContent,
   NEW_INTAKE_DRAFT_KEY,
@@ -204,10 +204,10 @@ function Intake() {
     );
   };
   const applyOwnerNameToBox = (id: string, nextOwnerName: string) => {
-    const ownerMatch = (parties ?? []).find(
+    const ownerMatch = ownerChoices.find(
       (p: any) =>
         p.party_category !== "government" &&
-        p.name.trim().toLowerCase() === nextOwnerName.trim().toLowerCase(),
+        (p.name || "").trim().toLowerCase() === nextOwnerName.trim().toLowerCase(),
     );
     setIssueBoxes((boxes) =>
       boxes.map((box) => {
@@ -530,7 +530,7 @@ function Intake() {
           .limit(10)
       ).data ?? [],
   });
-  const { data: truckOwners = [] } = useQuery({
+  const { data: savedTruckOwners = [] } = useQuery({
     queryKey: ["truck-owners"],
     queryFn: async () => {
       const [partyRes, intakeRes] = await Promise.all([
@@ -655,6 +655,10 @@ function Intake() {
     },
   });
 
+  // Suggestions also cover what is typed in boxes that are still drafts, on this device or another.
+  const draftBoxes = [...issueBoxes, ...newIntakeBoxesFromDrafts(savedDrafts)];
+  const truckOwners = addDraftTrucks(savedTruckOwners, draftBoxes);
+  const ownerChoices: any[] = addDraftOwners(parties ?? [], draftBoxes);
   const normalizeIdValue = (value: string) =>
     value
       .trim()
@@ -704,7 +708,7 @@ function Intake() {
   const getOwnerSuggestionsForBox = (box: any) => {
     const needle = (box.owner_name || "").trim().toLowerCase();
     if (!needle) return [];
-    return (parties ?? [])
+    return ownerChoices
       .filter((row: any) => {
         const name = (row.name || "").trim().toLowerCase();
         if (!name || name === needle || row.party_category === "government") return false;
@@ -1498,7 +1502,7 @@ function Intake() {
                             <div className="absolute z-20 mt-1 w-full rounded-md border border-border bg-popover p-1 shadow-lg">
                               {getTruckOwnerSuggestionsForBox(box).map((row: any) => (
                                 <button
-                                  key={`${row.id}-owner-${row.owner_name}`}
+                                  key={`${row.id}-owner-${row.owner_name}-${row.truck_number}`}
                                   type="button"
                                   className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-sm hover:bg-muted"
                                   onClick={() =>
