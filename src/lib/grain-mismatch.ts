@@ -81,7 +81,11 @@ export function doneSignature(sequence: DoneRun[]): string {
 
 /** Whether the time spent on a step matters, and how many minutes of difference are allowed. */
 export type TimeRule = { on: boolean; minutes: number };
-export type TimeRules = Record<ProcessStep, TimeRule>;
+/**
+ * The mill's rules for comparing process done. `firstDryMatters` off means a drying
+ * done at the very start by only one of two batches is left out of the comparison.
+ */
+export type TimeRules = Record<ProcessStep, TimeRule> & { firstDryMatters: boolean };
 
 export const DEFAULT_TIME_TOLERANCE = 15;
 export const MAX_TIME_TOLERANCE = 1440;
@@ -90,6 +94,7 @@ export const NO_TIME_RULES: TimeRules = {
   dry: { on: false, minutes: DEFAULT_TIME_TOLERANCE },
   boil: { on: false, minutes: DEFAULT_TIME_TOLERANCE },
   steam: { on: false, minutes: DEFAULT_TIME_TOLERANCE },
+  firstDryMatters: true,
 };
 
 export const STEP_TIME_LABELS: Record<ProcessStep, string> = {
@@ -111,7 +116,25 @@ export function timeRulesFromSettings(row: Record<string, unknown> | null | unde
     on: row?.[`time_check_${step}`] === true,
     minutes: toleranceMinutes(row?.[`time_tolerance_${step}_min`]),
   });
-  return { dry: rule("dry"), boil: rule("boil"), steam: rule("steam") };
+  return {
+    dry: rule("dry"),
+    boil: rule("boil"),
+    steam: rule("steam"),
+    firstDryMatters: row?.["first_dry_matters"] !== false,
+  };
+}
+
+/**
+ * The two histories as they are compared. When the first drying does not matter and
+ * only one batch starts with a drying, that drying is left out, unless the other
+ * batch has had nothing done to it: fresh grain and dried grain stay different.
+ */
+export function comparableDone(a: DoneRun[], b: DoneRun[], rules: TimeRules): [DoneRun[], DoneRun[]] {
+  if (rules.firstDryMatters) return [a, b];
+  const startsDry = (sequence: DoneRun[]) => sequence[0]?.step === "dry";
+  if (startsDry(a) && !startsDry(b) && b.length > 0) return [a.slice(1), b];
+  if (startsDry(b) && !startsDry(a) && a.length > 0) return [a, b.slice(1)];
+  return [a, b];
 }
 
 export type TimeGap = { step: ProcessStep; stage: number; stages: number; seconds: number; allowed: number };
@@ -120,7 +143,8 @@ export type TimeGap = { step: ProcessStep; stage: number; stages: number; second
  * For two batches that went through the same steps in the same order: the steps whose
  * time differs by more than the mill allows. Steps whose time does not matter are skipped.
  */
-export function timeGaps(a: DoneRun[], b: DoneRun[], rules: TimeRules): TimeGap[] {
+export function timeGaps(first: DoneRun[], second: DoneRun[], rules: TimeRules): TimeGap[] {
+  const [a, b] = comparableDone(first, second, rules);
   if (doneSignature(a) !== doneSignature(b)) return [];
   const gaps: TimeGap[] = [];
   const seen: Record<ProcessStep, number> = { dry: 0, boil: 0, steam: 0 };
@@ -141,8 +165,9 @@ export function timeGaps(a: DoneRun[], b: DoneRun[], rules: TimeRules): TimeGap[
   return gaps;
 }
 
-function doneDiffers(a: DoneRun[], b: DoneRun[], rules: TimeRules): boolean {
-  return doneSignature(a) !== doneSignature(b) || timeGaps(a, b, rules).length > 0;
+function doneDiffers(first: DoneRun[], second: DoneRun[], rules: TimeRules): boolean {
+  const [a, b] = comparableDone(first, second, rules);
+  return doneSignature(a) !== doneSignature(b) || timeGaps(first, second, rules).length > 0;
 }
 
 /** A batch of grain as the check sees it. `done` is null when its history is not known. */

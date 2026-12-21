@@ -179,7 +179,7 @@ function MismatchAlertsCard() {
       const { data, error } = await supabase
         .from("mill_settings")
         .select(
-          "alert_variety_mismatch, alert_process_mismatch, alert_process_done_mismatch, time_check_dry, time_check_boil, time_check_steam, time_tolerance_dry_min, time_tolerance_boil_min, time_tolerance_steam_min",
+          "alert_variety_mismatch, alert_process_mismatch, alert_process_done_mismatch, time_check_dry, time_check_boil, time_check_steam, time_tolerance_dry_min, time_tolerance_boil_min, time_tolerance_steam_min, first_dry_matters",
         )
         .eq("id", 1)
         .maybeSingle();
@@ -233,6 +233,23 @@ function MismatchAlertsCard() {
       toast.success(t("Time setting saved"));
     },
     onError: () => toast.error(t("The time setting could not be saved.")),
+  });
+
+  const saveFirstDry = useMutation({
+    mutationFn: async (on: boolean) => {
+      const { error } = await supabase
+        .from("mill_settings")
+        .upsert({ id: 1, first_dry_matters: on }, { onConflict: "id" });
+      if (error) throw error;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["mill-settings-mismatch-alerts"] }),
+        queryClient.invalidateQueries({ queryKey: TIME_RULES_QUERY_KEY }),
+      ]);
+      toast.success(t("First drying setting saved"));
+    },
+    onError: () => toast.error(t("The first drying setting could not be saved.")),
   });
 
   return (
@@ -301,6 +318,23 @@ function MismatchAlertsCard() {
           );
         })}
       </div>
+      <h3 className="mt-5 text-sm font-semibold">{t("Does a first drying matter?")}</h3>
+      <label className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md border border-border p-3">
+        <span className="min-w-0">
+          <span className="block text-sm font-medium">{t("First drying matters")}</span>
+          <span className="block text-xs text-muted-foreground">
+            {t(
+              "Switch off to ignore a drying done at the very start by only one of the two batches: Cooked → Dried → Boiled then counts the same as Dried → Cooked → Dried → Boiled. Any other difference still shows the warning.",
+            )}
+          </span>
+        </span>
+        <Switch
+          aria-label={t("First drying matters")}
+          checked={timeRules.firstDryMatters}
+          disabled={!isOwner || saveFirstDry.isPending}
+          onCheckedChange={(on) => saveFirstDry.mutate(on)}
+        />
+      </label>
       {!isOwner && (
         <p className="mt-3 text-xs text-muted-foreground">{t("Only the Owner can change these alerts.")}</p>
       )}

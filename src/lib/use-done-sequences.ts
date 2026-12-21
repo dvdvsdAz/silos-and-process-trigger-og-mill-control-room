@@ -40,7 +40,7 @@ export function timeRulesQuery() {
       const { data, error } = await supabase
         .from("mill_settings")
         .select(
-          "time_check_dry, time_check_boil, time_check_steam, time_tolerance_dry_min, time_tolerance_boil_min, time_tolerance_steam_min",
+          "time_check_dry, time_check_boil, time_check_steam, time_tolerance_dry_min, time_tolerance_boil_min, time_tolerance_steam_min, first_dry_matters",
         )
         .eq("id", 1)
         .maybeSingle();

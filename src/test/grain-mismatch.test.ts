@@ -196,3 +196,36 @@ describe("time spent on a step", () => {
     });
   });
 });
+
+describe("a first drying done by only one batch", () => {
+  const done = (...steps: Array<"dry" | "boil" | "steam">): GrainLot["done"] =>
+    steps.map((step) => ({ step, seconds: 3600 }));
+  const lot = (...steps: Array<"dry" | "boil" | "steam">): GrainLot[] => [
+    { variety: "BPT 5204", process: "boiled rice", done: done(...steps) },
+  ];
+  const off = { ...NO_TIME_RULES, firstDryMatters: false };
+
+  it("warns while the first drying matters, which is how the mill starts", () => {
+    expect(timeRulesFromSettings(null).firstDryMatters).toBe(true);
+    expect(findMismatches(lot("steam", "dry", "boil"), lot("dry", "steam", "dry", "boil"))).toEqual(["process_done"]);
+  });
+  it("stays quiet once the mill switches it off", () => {
+    expect(timeRulesFromSettings({ first_dry_matters: false }).firstDryMatters).toBe(false);
+    expect(findMismatches(lot("steam", "dry", "boil"), lot("dry", "steam", "dry", "boil"), off)).toEqual([]);
+    expect(findMismatches(lot("dry", "steam", "dry", "boil"), lot("steam", "dry", "boil"), off)).toEqual([]);
+  });
+  it("still warns about a different step after the start", () => {
+    expect(findMismatches(lot("steam", "boil"), lot("dry", "steam", "dry"), off)).toEqual(["process_done"]);
+  });
+  it("still warns when fresh grain meets dried grain", () => {
+    expect(findMismatches(lot(), lot("dry"), off)).toEqual(["process_done"]);
+  });
+  it("still compares the time of the steps that remain", () => {
+    const inside: GrainLot[] = [{ done: [{ step: "boil", seconds: 90 * 60 }] }];
+    const incoming: GrainLot[] = [{ done: [{ step: "dry", seconds: 3600 }, { step: "boil", seconds: 60 * 60 }] }];
+    const timed = { ...off, boil: { on: true, minutes: 15 } };
+    expect(findMismatches(inside, incoming, off)).toEqual([]);
+    expect(findMismatches(inside, incoming, timed)).toEqual(["process_done"]);
+    expect(timeGapNotes(inside, incoming, timed)).toEqual(["Boiling time differs by 30m (15m allowed)"]);
+  });
+});

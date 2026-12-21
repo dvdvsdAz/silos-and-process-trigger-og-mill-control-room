@@ -137,3 +137,34 @@ describe("mismatch warning for time", () => {
     expect(action).not.toHaveBeenCalled();
   });
 });
+
+describe("mismatch warning for a first drying", () => {
+  const COOKED = "66666666-6666-4666-8666-666666666666";
+  const DRIED_COOKED = "77777777-7777-4777-8777-777777777777";
+  const stage = (depth: number, step: string, at: string) => ({
+    depth,
+    started_at: at,
+    runs: [{ process_done: step, seconds: 3600, started_at: at }],
+  });
+  beforeEach(() => {
+    report.mockClear();
+    histories[COOKED] = [stage(0, "steam", "2026-01-02T00:00:00Z")];
+    histories[DRIED_COOKED] = [stage(1, "dry", "2026-01-01T00:00:00Z"), stage(0, "steam", "2026-01-02T00:00:00Z")];
+  });
+
+  it("warns while the first drying matters", async () => {
+    settingsRow = { first_dry_matters: true };
+    const action = vi.fn(async () => true);
+    show(into([lot(COOKED)], [lot(DRIED_COOKED)]), action);
+    expect(await screen.findByText("Proceed anyway")).toBeInTheDocument();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("moves straight away once the mill says the first drying does not matter", async () => {
+    settingsRow = { first_dry_matters: false };
+    const action = vi.fn(async () => true);
+    show(into([lot(COOKED)], [lot(DRIED_COOKED)]), action);
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+    expect(report).not.toHaveBeenCalled();
+  });
+});

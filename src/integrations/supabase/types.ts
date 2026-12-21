@@ -2296,6 +2296,7 @@ export type Database = {
           alert_process_done_mismatch: boolean
           alert_process_mismatch: boolean
           alert_variety_mismatch: boolean
+          first_dry_matters: boolean
           id: number
           opening_balances_set: boolean
           opening_bank: number
@@ -2314,6 +2315,7 @@ export type Database = {
           alert_process_done_mismatch?: boolean
           alert_process_mismatch?: boolean
           alert_variety_mismatch?: boolean
+          first_dry_matters?: boolean
           id?: number
           opening_balances_set?: boolean
           opening_bank?: number
@@ -2331,6 +2333,7 @@ export type Database = {
           alert_process_done_mismatch?: boolean
           alert_process_mismatch?: boolean
           alert_variety_mismatch?: boolean
+          first_dry_matters?: boolean
           id?: number
           opening_balances_set?: boolean
           opening_bank?: number
