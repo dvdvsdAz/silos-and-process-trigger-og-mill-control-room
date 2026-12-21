@@ -15,7 +15,7 @@ export function useProcesses(): { processes: MillProcess[]; loaded: boolean } {
     queryFn: async () => {
       const { data: rows, error } = await supabase
         .from("mill_processes")
-        .select("process_key, name, needs_cooking, sort_order, is_active, aliases")
+        .select("process_key, name, sort_order, is_active, aliases, route")
         .order("sort_order");
       if (error) throw error;
       const list = processesFromRows(rows);

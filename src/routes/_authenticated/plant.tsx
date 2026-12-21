@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { processKey, processNeedsCooking } from "@/lib/processes";
+import { processKey } from "@/lib/processes";
 import { useProcesses } from "@/lib/use-processes";
 import { useEffect, useMemo, useState, useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -190,10 +190,6 @@ function formatSeconds(totalSeconds: number | null | undefined): string {
 
 function normalizeProcess(value: any) {
   return processKey(value);
-}
-
-function requiresCookerForProcess(process: any) {
-  return processNeedsCooking(process);
 }
 
 function PlantPage() {
@@ -3046,12 +3042,6 @@ function PlantPage() {
         const targetCapacity = targetResult.data?.capacity;
         const targetType = targetResult.data?.type;
         const isGodown = targetType === "godown_silos";
-        const requiresCooker = requiresCookerForProcess(processType);
-
-        if (targetType === "cooker" && !requiresCooker) {
-          throw new Error(t("Selected batch process cannot be unloaded to a cooker"));
-        }
-
         if (targetCapacity != null && currentQty + qty > Number(targetCapacity)) {
           throw new Error(t("Target does not have enough remaining capacity to unload this quantity"));
         }

@@ -6,7 +6,7 @@ import {
   defaultProcessKey,
   processKey,
   processLabel,
-  processNeedsCooking,
+  routeNotice,
   processOptions,
   renameProcess,
   setProcesses,
@@ -22,8 +22,6 @@ describe("mill processes", () => {
     expect(processKey("")).toBe("raw rice");
     expect(sentenceCaseProcess("raw")).toBe("Raw rice");
     expect(processLabel("")).toBe("—");
-    expect(processNeedsCooking("boiled")).toBe(true);
-    expect(processNeedsCooking("raw rice")).toBe(false);
   });
 
   it("shows a custom name everywhere while old records keep their saved value", () => {
@@ -36,18 +34,18 @@ describe("mill processes", () => {
     expect(processOptions().find((o) => o.value === "steam rice")?.label).toBe("Sella");
   });
 
-  it("adds a custom process and uses its cooker setting", () => {
-    const added = addProcess(DEFAULT_PROCESSES, "  Usna  ", true);
+  it("adds a custom process with no planned route", () => {
+    const added = addProcess(DEFAULT_PROCESSES, "  Usna  ");
     if (!added.ok) throw new Error(added.error);
     expect(added.process.key).toBe("usna");
     setProcesses([...DEFAULT_PROCESSES, added.process]);
-    expect(processNeedsCooking("Usna")).toBe(true);
+    expect(added.process.route).toEqual([]);
     expect(processOptions().at(-1)).toEqual({ value: "usna", label: "Usna" });
   });
 
   it("refuses a name that is empty or already used", () => {
-    expect(addProcess(DEFAULT_PROCESSES, " ", false).ok).toBe(false);
-    expect(addProcess(DEFAULT_PROCESSES, "raw-rice", false).ok).toBe(false);
+    expect(addProcess(DEFAULT_PROCESSES, " ").ok).toBe(false);
+    expect(addProcess(DEFAULT_PROCESSES, "raw-rice").ok).toBe(false);
     expect(renameProcess(DEFAULT_PROCESSES, "boiled", "Raw rice").ok).toBe(false);
   });
 
@@ -62,5 +60,20 @@ describe("mill processes", () => {
     const one = DEFAULT_PROCESSES.map((p) => ({ ...p, active: p.key === "boiled" }));
     expect(canSwitchOff(one, "boiled")).toBe(false);
     expect(canSwitchOff(DEFAULT_PROCESSES, "boiled")).toBe(true);
+  });
+
+  it("never raises a notice when a process has no planned route", () => {
+    expect(routeNotice([], ["steam", "steam"], "steam")).toBeNull();
+  });
+
+  it("raises a notice, not a block, when a batch goes to the cooker again", () => {
+    const route = ["dry", "boil", "steam", "dry"] as const;
+    expect(routeNotice([...route], ["dry", "boil"], "steam")).toBeNull();
+    expect(routeNotice([...route], ["dry", "boil", "steam"], "steam")).toEqual({
+      kind: "extra",
+      done: 1,
+      planned: 1,
+    });
+    expect(routeNotice([...route], ["dry"], "steam")).toEqual({ kind: "out-of-order", expected: "boil" });
   });
 });

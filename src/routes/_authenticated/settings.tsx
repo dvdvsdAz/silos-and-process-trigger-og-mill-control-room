@@ -200,7 +200,6 @@ function BadgeGroupCard({ group, items }: { group: BadgeGroup; items: BadgeValue
 type ProcessChange = {
   name?: string;
   aliases?: string[];
-  needs_cooking?: boolean;
   is_active?: boolean;
   sort_order?: number;
 };
@@ -210,7 +209,6 @@ function ProcessesCard() {
   const queryClient = useQueryClient();
   const { processes } = useProcesses();
   const [draft, setDraft] = useState("");
-  const [draftCooking, setDraftCooking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const full = processes.length >= PROCESS_LIMIT;
 
@@ -228,7 +226,6 @@ function ProcessesCard() {
           .insert({
             process_key: action.process.key,
             name: action.process.name,
-            needs_cooking: action.process.needsCooking,
             sort_order: action.process.sortOrder,
             updated_by,
           })
@@ -257,14 +254,13 @@ function ProcessesCard() {
   });
 
   function add() {
-    const result = addProcess(processes, draft, draftCooking);
+    const result = addProcess(processes, draft);
     if (!result.ok) {
       setError(result.error);
       return;
     }
     setError(null);
     setDraft("");
-    setDraftCooking(false);
     save.mutate({ kind: "add", process: result.process });
   }
 
@@ -332,14 +328,6 @@ function ProcessesCard() {
               {t("Add")}
             </Button>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={draftCooking}
-              onCheckedChange={setDraftCooking}
-              disabled={full || save.isPending}
-            />
-            {t("Steamed or boiled before drying")}
-          </label>
           {error && (
             <p className="text-sm text-destructive" role="alert">
               {t(error)}
@@ -438,15 +426,6 @@ function ProcessRow({
         </p>
       )}
       <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-        <label className="flex items-center gap-2">
-          <Switch
-            aria-label={`${t("Steamed or boiled before drying")}: ${process.name}`}
-            checked={process.needsCooking}
-            disabled={busy}
-            onCheckedChange={(checked) => onChange({ needs_cooking: checked })}
-          />
-          {t("Steamed or boiled before drying")}
-        </label>
         <label className="flex items-center gap-2">
           <Switch
             aria-label={`${t("In use")}: ${process.name}`}

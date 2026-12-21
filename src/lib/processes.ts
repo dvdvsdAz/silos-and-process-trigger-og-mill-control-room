@@ -1,6 +1,6 @@
 // The mill's paddy processes (raw rice, steam rice, ...). The list is edited in
 // Settings and saved in `mill_processes`; every screen reads names, order and
-// "goes through the cooker" from here instead of hard-coding them.
+// the optional planned route from here instead of hard-coding them.
 //
 // A process has a `key` (the text saved on records, never changed) and a `name`
 // (what staff see, free to rename). Earlier names are kept as aliases so old
@@ -9,21 +9,36 @@
 export type MillProcess = {
   key: string;
   name: string;
-  needsCooking: boolean;
   sortOrder: number;
   active: boolean;
   aliases: string[];
+  /**
+   * The steps the mill plans for this process, in order. Optional: empty means no
+   * plan. It only raises a notice when a batch is sent somewhere else; it never
+   * stops the batch from going there.
+   */
+  route: ProcessStep[];
+};
+
+/** One pass through a piece of equipment: the dryer, the boiler or the cooker. */
+export type ProcessStep = "dry" | "boil" | "steam";
+export const PROCESS_STEPS: ProcessStep[] = ["dry", "boil", "steam"];
+export const ROUTE_LIMIT = 8;
+export const STEP_EQUIPMENT: Record<ProcessStep, string> = {
+  dry: "Dryer",
+  boil: "Boiler",
+  steam: "Cooker",
 };
 
 export const PROCESS_LIMIT = 12;
 export const PROCESS_NAME_MAX = 30;
 
 export const DEFAULT_PROCESSES: MillProcess[] = [
-  { key: "raw rice", name: "Raw rice", needsCooking: false, sortOrder: 1, active: true, aliases: ["raw"] },
-  { key: "steam rice", name: "Steam rice", needsCooking: true, sortOrder: 2, active: true, aliases: ["steam"] },
-  { key: "boiled", name: "Boiled", needsCooking: true, sortOrder: 3, active: true, aliases: ["full boiled"] },
-  { key: "half boiled", name: "Half boiled", needsCooking: true, sortOrder: 4, active: true, aliases: [] },
-  { key: "double boiled", name: "Double boiled", needsCooking: true, sortOrder: 5, active: true, aliases: [] },
+  { key: "raw rice", name: "Raw rice", sortOrder: 1, active: true, aliases: ["raw"], route: [] },
+  { key: "steam rice", name: "Steam rice", sortOrder: 2, active: true, aliases: ["steam"], route: [] },
+  { key: "boiled", name: "Boiled", sortOrder: 3, active: true, aliases: ["full boiled"], route: [] },
+  { key: "half boiled", name: "Half boiled", sortOrder: 4, active: true, aliases: [], route: [] },
+  { key: "double boiled", name: "Double boiled", sortOrder: 5, active: true, aliases: [], route: [] },
 ];
 
 /** "Half-Boiled", "half_boiled" and " half  boiled " are the same text. */
@@ -114,9 +129,113 @@ export function processLabel(value: unknown): string {
     .join(" ");
 }
 
-/** True when paddy of this process is steamed or boiled before it is dried. */
-export function processNeedsCooking(value: unknown): boolean {
-  return findProcess(current.list, value)?.needsCooking ?? false;
+/** The planned steps for a saved value or name; empty when the mill set none. */
+export function processRoute(value: unknown): ProcessStep[] {
+  return findProcess(current.list, value)?.route ?? [];
+}
+
+/** Reads a saved route, dropping anything that is not a known step. */
+export function routeFromJson(value: unknown): ProcessStep[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((step): step is ProcessStep => PROCESS_STEPS.includes(step as ProcessStep))
+    .slice(0, ROUTE_LIMIT);
+}
+
+/** The step the plan expects after what has been done; null when the plan is finished. */
+function expectedStep(route: ProcessStep[], done: ProcessStep[]): ProcessStep | null {
+  let position = 0;
+  let last: ProcessStep | null = null;
+  for (const step of done) {
+    if (route[position] === step) {
+      position += 1;
+      last = step;
+    } else if (step !== last) {
+      // A step done out of turn: carry on from where the plan next has it.
+      const later = route.indexOf(step, position);
+      if (later >= 0) {
+        position = later + 1;
+        last = step;
+      }
+    }
+  }
+  return route[position] ?? null;
+}
+
+export type RouteNotice =
+  | { kind: "not-planned" }
+  | { kind: "extra"; done: number; planned: number }
+  | { kind: "out-of-order"; expected: ProcessStep }
+  | { kind: "finished" };
+
+/**
+ * Whether sending a batch to `next` departs from the planned route, given the steps
+ * it has already had. Null when it fits the plan or there is no plan. A notice is a
+ * heads-up only: the batch may always go ahead.
+ */
+export function routeNotice(
+  route: ProcessStep[],
+  done: ProcessStep[],
+  next: ProcessStep,
+): RouteNotice | null {
+  if (route.length === 0) return null;
+  const planned = route.filter((step) => step === next).length;
+  if (planned === 0) return { kind: "not-planned" };
+  const doneCount = done.filter((step) => step === next).length;
+  if (doneCount >= planned) return { kind: "extra", done: doneCount, planned };
+  const expected = expectedStep(route, done);
+  if (expected === null) return { kind: "finished" };
+  if (expected !== next) return { kind: "out-of-order", expected };
+  return null;
+}
+
+/** The notice as a sentence for the person about to issue the batch. */
+export function routeNoticeText(processName: string, notice: RouteNotice, next: ProcessStep): string {
+  const equipment = STEP_EQUIPMENT[next];
+  if (notice.kind === "not-planned")
+    return `The planned route for ${processName} has no ${equipment} step.`;
+  if (notice.kind === "extra")
+    return `${processName} has already had ${notice.done} of ${notice.planned} planned ${equipment} ${notice.planned === 1 ? "run" : "runs"}. This would be an extra one.`;
+  if (notice.kind === "out-of-order")
+    return `The planned route for ${processName} goes to the ${STEP_EQUIPMENT[notice.expected]} next, not the ${equipment}.`;
+  return `${processName} has already finished its planned route.`;
+}
+
+/** Each step a batch has had, marked when it was not in the plan at that point. */
+export function routeProgress(
+  route: ProcessStep[],
+  done: ProcessStep[],
+): Array<{ step: ProcessStep; extra: boolean }> {
+  return done.map((step, index) => ({
+    step,
+    extra: routeNotice(route, done.slice(0, index), step) !== null,
+  }));
+}
+
+type DoneStage = {
+  kind: string;
+  label: string;
+  depth: number;
+  started_at: string | null;
+  runs: Array<{ process_done: string }>;
+};
+
+/**
+ * The steps a batch has had, oldest first, from its `batch_history` stages. Every
+ * run counts as one step; a stage that has not been run yet counts once.
+ */
+export function doneSteps(stages: DoneStage[]): ProcessStep[] {
+  const time = (stage: DoneStage) => (stage.started_at ? new Date(stage.started_at).getTime() : 0);
+  return [...stages]
+    .sort((a, b) => time(a) - time(b) || b.depth - a.depth)
+    .flatMap((stage) => {
+      const fallback: ProcessStep =
+        stage.kind === "dry" ? "dry" : stage.label.startsWith("Boiling") ? "boil" : "steam";
+      const runs = stage.runs
+        .map((run) => run.process_done)
+        .filter((step): step is ProcessStep => PROCESS_STEPS.includes(step as ProcessStep));
+      return runs.length > 0 ? runs : [fallback];
+    });
 }
 
 export type ProcessEditResult =
@@ -128,7 +247,7 @@ function cleanName(input: string): string {
 }
 
 /** A new process typed in Settings; refuses an empty, too long or already used name. */
-export function addProcess(list: MillProcess[], input: string, needsCooking: boolean): ProcessEditResult {
+export function addProcess(list: MillProcess[], input: string): ProcessEditResult {
   const name = cleanName(input);
   if (!name) return { ok: false, error: "Type a name for the process." };
   if (name.length > PROCESS_NAME_MAX) return { ok: false, error: "Use a shorter name (30 letters at most)." };
@@ -137,7 +256,7 @@ export function addProcess(list: MillProcess[], input: string, needsCooking: boo
   const sortOrder = list.reduce((max, process) => Math.max(max, process.sortOrder), 0) + 1;
   return {
     ok: true,
-    process: { key: processToken(name), name, needsCooking, sortOrder, active: true, aliases: [] },
+    process: { key: processToken(name), name, sortOrder, active: true, aliases: [], route: [] },
   };
 }
 
@@ -166,20 +285,20 @@ export function canSwitchOff(list: MillProcess[], key: string): boolean {
 type ProcessRow = {
   process_key: string;
   name: string;
-  needs_cooking: boolean;
   sort_order: number;
   is_active: boolean;
   aliases: string[] | null;
+  route?: unknown;
 };
 
 export function processesFromRows(rows: ProcessRow[] | null | undefined): MillProcess[] {
   const list = (rows ?? []).map((row) => ({
     key: row.process_key,
     name: row.name,
-    needsCooking: row.needs_cooking,
     sortOrder: row.sort_order,
     active: row.is_active,
     aliases: row.aliases ?? [],
+    route: routeFromJson(row.route),
   }));
   return sortProcesses(list.length > 0 ? list : DEFAULT_PROCESSES);
 }
