@@ -1,6 +1,18 @@
 # Roadmap
 
-Open items from the GitHub import. Each waits on something only the owner can supply.
+## Set up in this project (21 Dec 2026)
+
+Brought over from the GitHub repository Suprajakoppera/remix-of-og-mill-operator with a new, empty database.
+
+- [ ] Create the Owner account on the sign-in page — the first account becomes the Owner, so it must be the owner's own.
+- [ ] Walk through the signed-in screens once the Owner exists — none were exercised here yet.
+- [ ] Staff must press ENABLE ALARM NOTIFICATIONS again in this app — it has its own notification key.
+
+## Carried over from the repository
+
+The notes below were written in the project this was copied from; tests they mention were run there, not here.
+
+Open items from the original GitHub import. Each waits on something only the owner can supply.
 
 - [ ] Import existing records — waits on CSV/JSON exports of the application tables from the old database.
 - [ ] Import existing staff accounts — waits on a users export (email/username and original user id). Old passwords cannot be moved; the Owner sets a new password for each person on the Users page.
