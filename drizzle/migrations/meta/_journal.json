@@ -113,6 +113,13 @@
       "when": 1797834690330,
       "tag": "0015_intake_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797835188298,
+      "tag": "0016_staff_only_access_rules",
+      "breakpoints": true
     }
   ]
 }
