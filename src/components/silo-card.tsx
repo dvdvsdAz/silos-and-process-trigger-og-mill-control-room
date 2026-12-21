@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { SiloDisplayGraphic } from "@/components/silo-display-graphic";
 import { sentenceCaseProcess, ton } from "@/lib/format";
 import { useEffect, useMemo, useState } from "react";
+import { doneSignature, doneText } from "@/lib/grain-mismatch";
+import { useDoneSequences } from "@/lib/use-done-sequences";
 import {
   getPendingActivityQuantity,
   getStatusTone,
@@ -256,6 +258,52 @@ export function SiloCard({
     .map((row) => row.trim())
     .filter(Boolean);
 
+  // What each batch inside has been through, in order: "Dried (1h) → Cooked (2h)".
+  const heldEntries = inventory.filter((entry) => Number(entry.quantity || 0) > 0);
+  const doneByBatch = useDoneSequences(
+    heldEntries.flatMap((entry) => (entry.historyBatchId ? [String(entry.historyBatchId)] : [])),
+  );
+  const heldDone = heldEntries.map((entry, index) => ({
+    id: entry.id,
+    label: entry.sourceLabel || entry.lotNumber || `${t("Batch")} ${index + 1}`,
+    // Stock with no drying or cooking behind it is fresh; a history still loading is not known yet.
+    done: entry.historyBatchId ? doneByBatch.get(String(entry.historyBatchId)) : [],
+  }));
+  const doneKnown = heldDone.every((entry) => entry.done !== undefined);
+  const mixedDone =
+    doneKnown && new Set(heldDone.map((entry) => doneSignature(entry.done ?? []))).size > 1;
+  const singleRoute =
+    doneKnown && !mixedDone && !processDoneLabel && heldDone.some((entry) => (entry.done ?? []).length > 0)
+      ? doneText(
+          [...heldDone].sort((a, b) => (b.done ?? []).length - (a.done ?? []).length)[0]?.done ?? [],
+        )
+      : "";
+  const mixedBadge =
+    mixedDone || metadataVarieties.length > 1 || metadataProcesses.length > 1 ? (
+      <Badge
+        variant="outline"
+        className="mt-0.5 border-warning bg-warning/15 px-1.5 py-0 text-[10px] font-semibold text-foreground"
+      >
+        {t("Mixed batches")}
+      </Badge>
+    ) : null;
+  const processDoneFront = mixedDone ? (
+    <>
+      <div className="font-semibold">
+        {t("Mixed")} ({heldDone.length} {t("batches")})
+      </div>
+      {heldDone.map((entry) => (
+        <div key={entry.id}>
+          {entry.label}: {doneText(entry.done ?? [])}
+        </div>
+      ))}
+    </>
+  ) : singleRoute ? (
+    <div>{singleRoute}</div>
+  ) : (
+    processDoneRows.map((row) => <div key={row}>{row}</div>)
+  );
+
   const activityLine = useMemo(() => {
     const currentActivity = clean(activity).toLowerCase();
     const currentDryingStatus = clean(drying_status).toLowerCase();
@@ -467,7 +515,10 @@ export function SiloCard({
                 <div>{t("Process")}: {entry.processStage || "—"}</div>
                 <div>
                   {t("Process Done")}:{" "}
-                  {entry.processDone || (entry.historyBatchId ? <BatchProcessDone batchId={entry.historyBatchId} /> : "—")}
+                  {entry.historyBatchId && doneByBatch.get(String(entry.historyBatchId))
+                    ? doneText(doneByBatch.get(String(entry.historyBatchId)) ?? [])
+                    : entry.processDone ||
+                      (entry.historyBatchId ? <BatchProcessDone batchId={entry.historyBatchId} /> : "—")}
                 </div>
                 <div>{t("Variety")}: {entry.variety || "—"}</div>
                 {entry.historyBatchId ? (
@@ -516,6 +567,7 @@ export function SiloCard({
           <div>
             <div className="text-sm font-semibold leading-tight">{name}</div>
             <div className="text-[10px] text-muted-foreground">{type}</div>
+            {mixedBadge}
           </div>
           <div className="text-[10px] text-muted-foreground">
             {capacityNum != null ? `${fillPercentage}%` : "—"}
@@ -560,9 +612,7 @@ export function SiloCard({
           <div>
             <div className="text-[10px] font-semibold text-muted-foreground">{t("Process Done")}</div>
             <div className="leading-snug">
-              {processDoneRows.map((row) => (
-                <div key={row}>{row}</div>
-              ))}
+              {processDoneFront}
             </div>
           </div>
         </div>
@@ -610,6 +660,7 @@ export function SiloCard({
         <div>
           <div className="text-xs font-semibold leading-tight">{name}</div>
           <div className="text-[10px] text-muted-foreground">{type}</div>
+          {mixedBadge}
         </div>
         <div className="text-[10px] text-muted-foreground">
           {capacityNum != null ? `${fillPercentage}%` : "—"}
@@ -665,9 +716,7 @@ export function SiloCard({
             <div className="grid gap-0.5">
               <div className="text-[10px] font-bold text-muted-foreground">{t("Process Done")}</div>
               <div className="leading-snug font-normal">
-                {processDoneRows.map((row) => (
-                  <div key={row}>{row}</div>
-                ))}
+                {processDoneFront}
               </div>
             </div>
           </div>

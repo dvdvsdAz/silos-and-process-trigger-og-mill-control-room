@@ -9,6 +9,10 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/language";
+import { useQuery } from "@tanstack/react-query";
+import { useRoles, useSession } from "@/lib/auth";
+import { fmtDateTime } from "@/lib/format";
+import { MISMATCH_KINDS, MISMATCH_LABELS, type MismatchKind } from "@/lib/grain-mismatch";
 import {
   BADGE_GROUPS,
   BADGE_LIMIT,
@@ -61,6 +65,7 @@ function Settings() {
         description="Set the mill's processes and the one-tap badges shown beside entry boxes."
       />
       <ProcessesCard />
+      <MismatchAlertsCard />
       <h2 className="mb-1 mt-8 text-lg font-semibold">{t("Quick badges")}</h2>
       <p className="mb-3 text-sm text-muted-foreground">
         {t("Each box can have up to 4 badges, or none.")}
@@ -71,6 +76,125 @@ function Settings() {
         ))}
       </div>
     </div>
+  );
+}
+
+const ALERT_COLUMNS = {
+  variety: "alert_variety_mismatch",
+  process: "alert_process_mismatch",
+  process_done: "alert_process_done_mismatch",
+} as const satisfies Record<MismatchKind, string>;
+
+const ALERT_HELP: Record<MismatchKind, string> = {
+  variety: "The grain coming in is a different variety from the grain inside.",
+  process: "The grain coming in is for a different process from the grain inside.",
+  process_done: "The grain coming in has been dried, boiled or cooked differently from the grain inside.",
+};
+
+/** Which kinds of grain mismatch alert the Owner, and the latest mismatches that were let through. */
+function MismatchAlertsCard() {
+  const { t } = useLanguage();
+  const queryClient = useQueryClient();
+  const { user } = useSession();
+  const { data: roles } = useRoles(user);
+  const isOwner = (roles ?? []).includes("owner");
+
+  const { data: settings } = useQuery({
+    queryKey: ["mill-settings-mismatch-alerts"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("mill_settings")
+        .select("alert_variety_mismatch, alert_process_mismatch, alert_process_done_mismatch")
+        .eq("id", 1)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+  const { data: events = [] } = useQuery({
+    queryKey: ["grain-mismatch-events"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("grain_mismatch_events")
+        .select("id, created_at, created_by_name, movement, destination_name, kinds, inside, incoming")
+        .order("created_at", { ascending: false })
+        .limit(10);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const save = useMutation({
+    mutationFn: async ({ kind, on }: { kind: MismatchKind; on: boolean }) => {
+      const { error } = await supabase
+        .from("mill_settings")
+        .upsert(
+          kind === "variety"
+            ? { id: 1, alert_variety_mismatch: on }
+            : kind === "process"
+              ? { id: 1, alert_process_mismatch: on }
+              : { id: 1, alert_process_done_mismatch: on },
+          { onConflict: "id" },
+        );
+      if (error) throw error;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["mill-settings-mismatch-alerts"] }),
+    onError: () => toast.error(t("The alert setting could not be saved.")),
+  });
+
+  return (
+    <Card className="mt-4 p-4">
+      <h2 className="text-lg font-semibold">{t("Grain mismatch alerts")}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {t(
+          "A warning always shows when grain is moved into a container that holds different grain. Choose which kinds also alert the Owner's devices when the operator goes ahead.",
+        )}
+      </p>
+      <div className="mt-3 grid gap-3">
+        {MISMATCH_KINDS.map((kind) => (
+          <label key={kind} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">
+                {t("Alert on")} {t(MISMATCH_LABELS[kind]).toLowerCase()} {t("mismatch")}
+              </span>
+              <span className="block text-xs text-muted-foreground">{t(ALERT_HELP[kind])}</span>
+            </span>
+            <Switch
+              checked={settings?.[ALERT_COLUMNS[kind]] ?? true}
+              disabled={!isOwner || save.isPending}
+              onCheckedChange={(on) => save.mutate({ kind, on })}
+            />
+          </label>
+        ))}
+      </div>
+      {!isOwner && (
+        <p className="mt-3 text-xs text-muted-foreground">{t("Only the Owner can change these alerts.")}</p>
+      )}
+      <h3 className="mt-5 text-sm font-semibold">{t("Latest mismatches let through")}</h3>
+      {events.length === 0 ? (
+        <p className="mt-1 text-sm text-muted-foreground">{t("None recorded yet.")}</p>
+      ) : (
+        <ul className="mt-2 grid gap-2 text-sm">
+          {events.map((event) => (
+            <li key={event.id} className="rounded-md border border-border p-2">
+              <div className="font-medium">
+                {event.destination_name} · {event.movement}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {event.created_by_name || t("Staff")} · {fmtDateTime(event.created_at)} ·{" "}
+                {event.kinds.map((kind) => MISMATCH_LABELS[kind as MismatchKind] ?? kind).join(", ")}
+              </div>
+              <div className="mt-1 text-xs">
+                <span className="text-muted-foreground">{t("Already inside")}:</span> {event.inside.join("; ")}
+              </div>
+              <div className="text-xs">
+                <span className="text-muted-foreground">{t("Coming in")}:</span> {event.incoming.join("; ")}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }
 

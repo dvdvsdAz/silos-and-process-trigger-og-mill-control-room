@@ -67,6 +67,7 @@ import {
   buildFinalRiceHistoryEntries,
   getDerivedQty,
 } from "@/lib/inventory";
+import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 
 import { isCookerLikeType } from "@/lib/cooker-equipment";
 const SILO_TYPES = [
@@ -1562,6 +1563,27 @@ function Page() {
     );
   }, [transferSourceId, silosWithDerivedQty]);
 
+  // A heads-up when a transfer goes into a container that holds different grain. Never a block.
+  const mismatchGuard = useMismatchGuard();
+  const grainLotsOf = (silo: StorageSilo | null | undefined) => {
+    const quantity = Number(silo?.quantity || 0);
+    if (!silo || quantity <= 0) return [];
+    const id = String(silo.id);
+    if (silo.type === "paddy_silo")
+      return lotsFromInventory(buildPaddyEntries(id, issued ?? [], dryingEvents ?? []));
+    if (silo.type === "mill_paddy_silo")
+      return lotsFromInventory(buildMillPaddyEntries(id, dryingEvents ?? []));
+    if (silo.type === "dryer")
+      return lotsFromInventory(buildCurrentDryerEntries(id, quantity, dryingEvents ?? []));
+    if (isCookerLikeType(silo.type)) return lotsFromInventory(buildCookerEntries(id, dryingEvents ?? []));
+    if (silo.type === "rice_silo")
+      return lotsFromInventory(
+        buildRiceEntries(id, productionRuns ?? [], riceSales ?? [], polishingRuns ?? []),
+      );
+    if (silo.type === "final_rice_silo")
+      return lotsFromInventory(buildFinalRiceEntries(id, finalRiceDestinations ?? []));
+    return [];
+  };
   const transferDestinationOptions = useMemo(() => {
     if (!transferSourceSilo) return [] as StorageSilo[];
 
@@ -3313,12 +3335,31 @@ function Page() {
                   toast.error(t("Select a compatible destination before transferring"));
                   return;
                 }
-                unloadMutation.mutate({
-                  sourceId: transferSourceId,
-                  destinationId: transferDestinationId,
-                  quantity: nextQty,
-                  remarks: transferRemarks,
-                });
+                const destinationSilo = (silosWithDerivedQty ?? []).find(
+                  (silo: StorageSilo) => String(silo.id) === String(transferDestinationId),
+                );
+                void mismatchGuard.run(
+                  {
+                    movement: "Storage transfer",
+                    incoming: grainLotsOf(transferSourceSilo),
+                    destinations: destinationSilo
+                      ? [
+                          {
+                            id: String(destinationSilo.id),
+                            name: destinationSilo.name,
+                            inside: grainLotsOf(destinationSilo),
+                          },
+                        ]
+                      : [],
+                  },
+                  () =>
+                    unloadMutation.mutateAsync({
+                      sourceId: transferSourceId,
+                      destinationId: transferDestinationId,
+                      quantity: nextQty,
+                      remarks: transferRemarks,
+                    }),
+                );
               }}
               disabled={unloadMutation.isPending}
             >
@@ -3327,6 +3368,7 @@ function Page() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {mismatchGuard.dialog}
     </div>
   );
 }

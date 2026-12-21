@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { processKey } from "@/lib/processes";
+import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { useProcesses } from "@/lib/use-processes";
 import { useState, useMemo, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -89,7 +90,8 @@ function Production() {
   const [selectedAlternatePaddySilo, setSelectedAlternatePaddySilo] = useState("");
   const [issuedDialogOpen, setIssuedDialogOpen] = useState(false);
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
-  const [mismatchDialogOpen, setMismatchDialogOpen] = useState(false);
+  // A heads-up when the silo already holds different grain. Never a block.
+  const mismatchGuard = useMismatchGuard();
   const [editingIssuedId, setEditingIssuedId] = useState<string | null>(null);
   const [editIssuedQty, setEditIssuedQty] = useState("");
   const [editIssueName, setEditIssueName] = useState("");
@@ -1180,13 +1182,37 @@ function Production() {
             <Button variant="outline" onClick={() => setConfirmDialogOpen(false)}>{t("Cancel")}</Button>
             <Button
               onClick={() => {
-                if (hasSiloMismatch) {
-                  setConfirmDialogOpen(false);
-                  setMismatchDialogOpen(true);
-                  return;
-                }
                 setConfirmDialogOpen(false);
-                recordProduction.mutate();
+                const targetSiloIds = Array.from(
+                  new Set(
+                    [
+                      ...selectedPaddySiloIds,
+                      showAlternateAllocation ? selectedAlternatePaddySilo : "",
+                    ].filter(Boolean),
+                  ),
+                );
+                void mismatchGuard.run(
+                  {
+                    movement: "Issue to paddy silo",
+                    incoming: [
+                      {
+                        variety: selectedProductionGroup?.variety,
+                        process: selectedProductionGroup?.process,
+                        batchId:
+                          selectedProductionGroup?.batchId ||
+                          selectedProductionGroup?.batch_id ||
+                          selectedProductionGroup?.paddy_batches?.id ||
+                          null,
+                      },
+                    ],
+                    destinations: targetSiloIds.map((id) => ({
+                      id,
+                      name: String(paddySiloById.get(id) || "Paddy silo"),
+                      inside: lotsFromInventory(paddySiloInventoryById.get(String(id)) ?? []),
+                    })),
+                  },
+                  () => recordProduction.mutateAsync(),
+                );
               }}
               disabled={recordProduction.isPending}
             >
@@ -1196,44 +1222,7 @@ function Production() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={mismatchDialogOpen} onOpenChange={setMismatchDialogOpen}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>{t("Potential silo mismatch")}</DialogTitle>
-          </DialogHeader>
-          <div className="rounded-2xl border border-rose-300 bg-rose-50 px-3 py-3 text-sm text-rose-900">
-            <div className="font-semibold">{t("Warning")}</div>
-            <div className="mt-1">{t("The selected input batch does not match this silo’s current contents.")}</div>
-            <div className="mt-2 space-y-1 text-[11px] text-rose-800">
-              {primarySiloMismatch ? (
-                <div>
-                  {t("Primary silo may not match:")}{' '}{primaryVarietyMismatch ? `Variety ${selectedProductionVariety}` : ""}
-                  {primaryVarietyMismatch && primaryProcessMismatch ? " and " : ""}
-                  {primaryProcessMismatch ? `Process ${selectedProductionProcess}` : ""}.
-                </div>
-              ) : null}
-              {alternateSiloMismatch ? (
-                <div>
-                  {t("Alternate silo may not match:")}{' '}{alternateVarietyMismatch ? `Variety ${selectedProductionVariety}` : ""}
-                  {alternateVarietyMismatch && alternateProcessMismatch ? " and " : ""}
-                  {alternateProcessMismatch ? `Process ${selectedProductionProcess}` : ""}.
-                </div>
-              ) : null}
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setMismatchDialogOpen(false)}>{t("Cancel")}</Button>
-            <Button
-              onClick={() => {
-                setMismatchDialogOpen(false);
-                recordProduction.mutate();
-              }}
-              disabled={recordProduction.isPending}
-            >
-              {t("Continue anyway")}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {mismatchGuard.dialog}
 
           {/* Loading activities (Paddy Silos) */}
           <Card className="p-6 mb-6">

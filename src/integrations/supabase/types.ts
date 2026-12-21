@@ -1875,6 +1875,49 @@ export type Database = {
           },
         ]
       }
+      grain_mismatch_events: {
+        Row: {
+          created_at: string
+          created_by: string
+          created_by_name: string
+          destination_name: string
+          destination_place_id: string | null
+          id: string
+          incoming: string[]
+          inside: string[]
+          kinds: string[]
+          movement: string
+          notified: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by: string
+          created_by_name?: string
+          destination_name: string
+          destination_place_id?: string | null
+          id?: string
+          incoming?: string[]
+          inside?: string[]
+          kinds: string[]
+          movement: string
+          notified?: boolean
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          created_by_name?: string
+          destination_name?: string
+          destination_place_id?: string | null
+          id?: string
+          incoming?: string[]
+          inside?: string[]
+          kinds?: string[]
+          movement?: string
+          notified?: boolean
+        }
+        Relationships: []
+      }
       holding_movements: {
         Row: {
           created_at: string
@@ -2250,6 +2293,9 @@ export type Database = {
       }
       mill_settings: {
         Row: {
+          alert_process_done_mismatch: boolean
+          alert_process_mismatch: boolean
+          alert_variety_mismatch: boolean
           id: number
           opening_balances_set: boolean
           opening_bank: number
@@ -2259,6 +2305,9 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          alert_process_done_mismatch?: boolean
+          alert_process_mismatch?: boolean
+          alert_variety_mismatch?: boolean
           id?: number
           opening_balances_set?: boolean
           opening_bank?: number
@@ -2267,6 +2316,9 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          alert_process_done_mismatch?: boolean
+          alert_process_mismatch?: boolean
+          alert_variety_mismatch?: boolean
           id?: number
           opening_balances_set?: boolean
           opening_bank?: number

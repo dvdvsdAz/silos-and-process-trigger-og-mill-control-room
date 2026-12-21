@@ -26,11 +26,15 @@ export async function saveSubscription(
   if (error) throw new Error(error.message);
 }
 
-async function broadcast(messages: Array<{ title: string; body: string; runId?: string }>) {
+async function broadcast(
+  messages: Array<{ title: string; body: string; runId?: string }>,
+  only?: { userIds: string[]; url: string },
+) {
   if (messages.length === 0) return 0;
-  const { data: subscriptions, error } = await supabaseAdmin
-    .from("push_subscriptions")
-    .select("id, endpoint, p256dh, auth");
+  if (only && only.userIds.length === 0) return 0;
+  let query = supabaseAdmin.from("push_subscriptions").select("id, endpoint, p256dh, auth");
+  if (only) query = query.in("user_id", only.userIds);
+  const { data: subscriptions, error } = await query;
   if (error) throw new Error(error.message);
   if (!subscriptions?.length) return 0;
 
@@ -44,7 +48,7 @@ async function broadcast(messages: Array<{ title: string; body: string; runId?: 
         try {
           const result = await sendPushNotification(
             subscription,
-            JSON.stringify({ ...message, url: "/plant" }),
+            JSON.stringify({ ...message, url: only?.url ?? "/plant" }),
             keys,
             subject,
           );
@@ -65,6 +69,14 @@ async function broadcast(messages: Array<{ title: string; body: string; runId?: 
 
 export async function sendToAll(message: { title: string; body: string; runId?: string }) {
   return broadcast([message]);
+}
+
+/** Notifies only the Owner accounts' devices; returns how many notifications went out. */
+export async function sendToOwners(message: { title: string; body: string; runId?: string }, url: string) {
+  const { data: owners, error } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "owner");
+  if (error) throw new Error(error.message);
+  const userIds = [...new Set((owners ?? []).map((row) => row.user_id))];
+  return broadcast([message], { userIds, url });
 }
 
 export async function checkAlarms(): Promise<{ checked: number; sent: number }> {

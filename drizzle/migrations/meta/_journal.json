@@ -1,5 +1,27 @@
 {
   "version": "7",
   "dialect": "postgresql",
-  "entries": []
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797874533010,
+      "tag": "0000_grain_mismatch_alerts",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797874558767,
+      "tag": "0001_mill_settings_owner_insert",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797874932183,
+      "tag": "0002_cooker_mixed_load_is_a_warning",
+      "breakpoints": true
+    }
+  ]
 }

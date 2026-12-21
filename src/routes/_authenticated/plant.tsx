@@ -32,6 +32,7 @@ import { DryAnalysisDialog } from "@/components/dry-analysis-dialog";
 import { UnloadSiloAnalysisDialog } from "@/components/unload-silo-analysis-dialog";
 import { CookerWorkflow } from "@/components/cooker-workflow";
 import { IssueToDryerPanel } from "@/components/issue-to-dryer-panel";
+import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 import {
   getDryerActivityDisplayStatus,
   getStatusTone,
@@ -194,6 +195,8 @@ function normalizeProcess(value: any) {
 
 function PlantPage() {
   const { t } = useLanguage();
+  // A heads-up when grain is unloaded into a container that holds different grain. Never a block.
+  const mismatchGuard = useMismatchGuard();
   useProcesses();
   const plantTab: PlantTab = Route.useSearch().tab ?? "view";
   const plantSection = plantSectionOf(plantTab);
@@ -5774,7 +5777,46 @@ function PlantPage() {
                         }
 
                         // Call RPC to persist active batches to database
-                        Promise.all(
+                        const unloadTargetIds = Array.from(
+                          new Set(
+                            batchesToStart.flatMap((item) =>
+                              item.allocations.map((allocation: any) => String(allocation.targetSilo)),
+                            ),
+                          ),
+                        );
+                        void mismatchGuard.run(
+                          {
+                            movement: "Dryer unload",
+                            incoming: batchesToStart.map((item) => {
+                              const dried: any = driedPlantBatches.find(
+                                (row: any) => String(row.id) === String(item.driedBatchId),
+                              );
+                              const details: any = getDriedBatchDetails(item.driedBatchId);
+                              return {
+                                variety: dried?.variety || details?.sourceDetails?.[0]?.variety,
+                                process: dried?.process || details?.sourceDetails?.[0]?.process,
+                                batchId: item.driedBatchId,
+                              };
+                            }),
+                            destinations: unloadTargetIds.map((targetId) => {
+                              const place: any = allUnloadDestinations.find(
+                                (dest: any) => String(dest.id) === targetId,
+                              );
+                              return {
+                                id: targetId,
+                                name: String(place?.name || "Destination"),
+                                inside:
+                                  Number(place?.quantity || 0) > 0
+                                    ? lotsFromInventory(
+                                        ["cooker", "boiler"].includes(String(place?.type))
+                                          ? buildCookerEntries(targetId, dryingEvents ?? [])
+                                          : buildPaddyEntries(targetId, issued ?? [], dryingEvents ?? []),
+                                      )
+                                    : [],
+                              };
+                            }),
+                          },
+                          () => Promise.all(
                           batchesToStart.map((item) =>
                             startUnloadBatch.mutateAsync(item)
                           )
@@ -5792,9 +5834,12 @@ function PlantPage() {
                           setUnloadSubTab("active-batches");
                           
                           toast.success(t("Unload batch created. Review and click TRANSFER COMPLETE to finalize."));
+                          return true;
                         }).catch((err) => {
                           toast.error(err?.message || "Failed to start unload batch");
-                        });
+                          return false;
+                        }),
+                        );
                       }}
                       disabled={!unloadHasMatch || unloadSourceTotal === 0 || selectedUnloadDryerIds.length === 0 || startUnloadBatch.isPending}
                     >
@@ -6055,6 +6100,7 @@ function PlantPage() {
           </Card>
         </TabsContent>
       </Tabs>
+      {mismatchGuard.dialog}
     </div>
   );
 }

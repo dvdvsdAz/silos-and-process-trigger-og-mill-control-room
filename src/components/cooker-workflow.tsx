@@ -30,6 +30,7 @@ import {
 import { qtl, sentenceCaseProcess } from "@/lib/format";
 import { RouteNotice } from "@/components/route-notice";
 import { useRouteNotices } from "@/lib/use-route-notices";
+import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
 import { toast } from "sonner";
@@ -1936,38 +1937,6 @@ export function CookerWorkflow({
         0,
       );
       const selectedCooker = cookers.find((cooker: any) => String(cooker.id) === cookerId);
-      const currentOperation = operations.find(
-        (operation: any) =>
-          String(operation.cooker_id) === String(cookerId) &&
-          ["issued", "cooking", "completed", "unloading"].includes(operation.status) &&
-          !operation.transfer_completed_at,
-      );
-      const sourceMetadata = selectedCurrentSourceBatches[0];
-      const sourceVariety = String(
-        sourceBatchRecord(sourceMetadata)?.variety || sourceMetadata?.source_variety || "",
-      )
-        .trim()
-        .toLowerCase();
-      const sourceProcess = String(sourceMetadata?.process || sourceMetadata?.source_process || "")
-        .trim()
-        .toLowerCase();
-      const cookerVariety = String(
-        currentOperation?.source_variety || operationMetadata(currentOperation).variety || "",
-      )
-        .trim()
-        .toLowerCase();
-      const cookerProcess = String(
-        currentOperation?.source_process || operationMetadata(currentOperation).process || "",
-      )
-        .trim()
-        .toLowerCase();
-      if (
-        Number(selectedCooker?.quantity || 0) > 0 &&
-        ((cookerVariety && sourceVariety && cookerVariety !== sourceVariety) ||
-          (cookerProcess && sourceProcess && cookerProcess !== sourceProcess))
-      ) {
-        throw new Error(w("The selected Cooker already contains a different variety or process"));
-      }
       if (
         selectedCooker?.capacity != null &&
         Number(selectedCooker.quantity || 0) + issueDestinationTotal >
@@ -2037,13 +2006,51 @@ export function CookerWorkflow({
       window.sessionStorage.removeItem(sk + "issue-cooker-quantity");
       refresh();
       setIssueSubTab("active-batches");
-      return data;
+      void data;
+      return true;
     } catch (error: any) {
       toast.error(error?.message || w("Failed to issue to Cooker"));
+      return false;
     } finally {
       setIsIssuing(false);
     }
   };
+
+  // A heads-up when the machine already holds different grain. Never a block.
+  const mismatchGuard = useMismatchGuard();
+  const issueChecked = () =>
+    mismatchGuard.run(
+      {
+        movement: equipment === "boiler" ? "Silo to Boiler" : "Silo to Cooker",
+        incoming: selectedSourceBatches.map((item: any) => ({
+          variety: sourceBatchRecord(item)?.variety || item?.source_variety,
+          process: item?.process || item?.source_process,
+          batchId: sourceBatchId(item),
+        })),
+        destinations: [
+          {
+            id: cookerId,
+            name: String(selectedCooker?.name || w("Cooker")),
+            inside:
+              Number(selectedCooker?.quantity || 0) > 0
+                ? operations
+                    .filter(
+                      (operation: any) =>
+                        String(operation.cooker_id) === String(cookerId) &&
+                        ["issued", "cooking", "completed", "unloading"].includes(operation.status) &&
+                        !operation.transfer_completed_at,
+                    )
+                    .map((operation: any) => ({
+                      variety: operation.source_variety || operationMetadata(operation).variety,
+                      process: operation.source_process || operationMetadata(operation).process,
+                      batchId: operation.id,
+                    }))
+                : [],
+          },
+        ],
+      },
+      () => issue(),
+    );
 
   const completeIssue = async (operationId: string) => {
     setIsCompletingIssue(true);
@@ -2158,11 +2165,62 @@ export function CookerWorkflow({
       setUnloadQuantity("");
       setAllocations([]);
       setUnloadSubTab("active-unload");
+      return true;
     } catch (error: any) {
       toast.error(error?.message || w("Failed to start Cooker unload"));
+      return false;
     } finally {
       setIsStartingUnload(false);
     }
+  };
+  const startUnloadChecked = () => {
+    const targetIds = Array.from(
+      new Set(
+        [
+          ...allocations
+            .filter((allocation) => Number(allocation.quantity) > 0)
+            .map((allocation) => allocation.destination_silo_id),
+          allocations.length === 0 ? destinationId : "",
+        ].filter(Boolean),
+      ),
+    );
+    return mismatchGuard.run(
+      {
+        movement: equipment === "boiler" ? "Boiler unload" : "Cooker unload",
+        incoming: [
+          {
+            variety: unloadMetadata.variety,
+            process: unloadMetadata.process,
+            batchId: unloadOperation?.id ?? null,
+          },
+        ],
+        destinations: targetIds.map((id) => {
+          const place: any = destinations.find((item: any) => String(item.id) === String(id));
+          const holdsGrain = Number(place?.quantity || 0) > 0;
+          return {
+            id,
+            name: String(place?.name || "Destination"),
+            inside: !holdsGrain
+              ? []
+              : ["cooker", "boiler"].includes(String(place?.type))
+                ? operations
+                    .filter(
+                      (operation: any) =>
+                        String(operation.cooker_id) === String(id) &&
+                        ["issued", "cooking", "completed", "unloading"].includes(operation.status) &&
+                        !operation.transfer_completed_at,
+                    )
+                    .map((operation: any) => ({
+                      variety: operation.source_variety || operationMetadata(operation).variety,
+                      process: operation.source_process || operationMetadata(operation).process,
+                      batchId: operation.id,
+                    }))
+                : lotsFromInventory(buildPaddyEntries(String(id), batches, dryerUnloadEvents)),
+          };
+        }),
+      },
+      () => startUnload(),
+    );
   };
   const completeUnload = async (operationId = unloadOperation?.id) => {
     if (!operationId) return;
@@ -4290,7 +4348,7 @@ export function CookerWorkflow({
                                   setUnloadMetadataConfirmed(true);
                                   return;
                                 }
-                                void startUnload();
+                                void startUnloadChecked();
                               }}
                             >
                               {isStartingUnload ? "Saving…" : "START UNLOAD"}
@@ -4361,6 +4419,7 @@ export function CookerWorkflow({
           </div>
         </>
       )}
+      {mismatchGuard.dialog}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>
           <DialogHeader>
@@ -4380,7 +4439,7 @@ export function CookerWorkflow({
             <Button variant="outline" onClick={() => setConfirmOpen(false)}>
               Cancel
             </Button>
-            <Button className="thumb-bar" onClick={() => void issue()}>
+            <Button className="thumb-bar" onClick={() => void issueChecked()}>
               {routeNotices.length > 0 ? "Issue anyway" : "Confirm Issue"}
             </Button>
           </DialogFooter>

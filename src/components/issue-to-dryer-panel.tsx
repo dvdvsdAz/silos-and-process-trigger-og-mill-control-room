@@ -22,6 +22,7 @@ import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
 import { RouteNotice } from "@/components/route-notice";
 import { useRouteNotices } from "@/lib/use-route-notices";
+import { useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { qtl, sentenceCaseProcess, ton } from "@/lib/format";
 import { toast } from "sonner";
 import { useLanguage } from "@/lib/language";
@@ -562,6 +563,34 @@ export function IssueToDryerPanel() {
     },
     onError: (error: any) => toast.error(error.message || "Failed to issue to Dryer"),
   });
+  // A heads-up when a selected dryer already holds different grain. Never a block.
+  const mismatchGuard = useMismatchGuard();
+  const issueChecked = () =>
+    mismatchGuard.run(
+      {
+        movement: "Silo to Dryer",
+        incoming: selectedSiloInventory.map((entry: any) => ({
+          variety: entry.variety,
+          process: entry.processStage,
+          batchId: entry.sourceBatchId || entry.batchId || null,
+        })),
+        destinations: selectedDryers.map((selection) => ({
+          id: selection.id,
+          name: selection.name,
+          inside: events
+            .filter(
+              (event: any) => String(event.dryer_id) === String(selection.id) && event.status === "issued",
+            )
+            .map((event: any) => ({
+              variety: metadata(event).variety,
+              process: metadata(event).process,
+              batchId: event.plant_batch_id || null,
+              quantity: event.qty,
+            })),
+        })),
+      },
+      () => issue.mutateAsync(),
+    );
   const complete = useMutation({
     mutationFn: async (batch: any) => {
       if (batch.holdingEntry?.status === "pending") {
@@ -1023,7 +1052,7 @@ export function IssueToDryerPanel() {
           <Button
             className="mt-4 w-full thumb-bar"
             disabled={!quantitiesMatch || issue.isPending || !eventsLoaded || !issuedBatchesLoaded}
-            onClick={() => (routeNotices.length > 0 ? setRouteConfirmOpen(true) : issue.mutate())}
+            onClick={() => (routeNotices.length > 0 ? setRouteConfirmOpen(true) : void issueChecked())}
           >
             {issue.isPending ? t("Issuing…") : t("ISSUE TO DRYER")}
           </Button>
@@ -1048,6 +1077,7 @@ export function IssueToDryerPanel() {
           </Card>
         )}
       </TabsContent>
+      {mismatchGuard.dialog}
       <Dialog open={routeConfirmOpen} onOpenChange={setRouteConfirmOpen}>
         <DialogContent>
           <DialogHeader>
@@ -1062,7 +1092,7 @@ export function IssueToDryerPanel() {
               className="thumb-bar"
               onClick={() => {
                 setRouteConfirmOpen(false);
-                issue.mutate();
+                void issueChecked();
               }}
             >
               {t("Issue anyway")}
