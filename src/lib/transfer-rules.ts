@@ -1,7 +1,12 @@
 // Which containers grain may be moved into from each kind of container. The lists are
-// edited in Settings; a kind with no saved row keeps the destinations the app has always
-// offered. A destination kind that is allowed includes every unit of that kind, also ones
-// added later, except the units the mill took out one by one.
+// edited in Settings, where every kind of container can be picked as a destination for
+// every other. A kind with no saved row keeps the destinations the app has always offered.
+// A destination kind that is allowed includes every unit of that kind, also ones added
+// later, except the units the mill took out one by one.
+//
+// `destinations` are the kinds a screen can move grain to today, and are what is allowed
+// until Settings changes it. Any other kind can be switched on too; it is offered as soon
+// as a screen can make that movement.
 
 export const TRANSFER_SOURCES = [
   {
@@ -15,6 +20,12 @@ export const TRANSFER_SOURCES = [
     title: "Mill paddy silos",
     where: "Plant — issue to Cooker and Boiler",
     destinations: ["cooker", "boiler"],
+  },
+  {
+    key: "godown_silos",
+    title: "Godown silos",
+    where: "No screen moves grain out of these yet",
+    destinations: [],
   },
   {
     key: "dryer",
@@ -40,6 +51,12 @@ export const TRANSFER_SOURCES = [
     where: "Silos — transfer",
     destinations: ["rice_silo", "final_rice_silo"],
   },
+  {
+    key: "final_rice_silo",
+    title: "Final rice silos",
+    where: "No screen moves grain out of these yet",
+    destinations: [],
+  },
 ] as const;
 
 export type TransferSource = (typeof TRANSFER_SOURCES)[number];
@@ -55,6 +72,15 @@ export const PLACE_TYPE_LABELS: Record<string, string> = {
   rice_silo: "Rice silos",
   final_rice_silo: "Final rice silos",
 };
+
+/** Every kind of container, in the order Settings lists them as destinations. */
+export const DESTINATION_TYPES: readonly string[] = Object.keys(PLACE_TYPE_LABELS);
+
+/** True when a screen can already move grain from this kind of container into that kind. */
+export function isMovable(key: TransferSourceKey, type: string): boolean {
+  const possible: readonly string[] = sourceOf(key)?.destinations ?? [];
+  return possible.includes(type);
+}
 
 export type TransferRule = { types: string[]; excluded: string[] };
 export type TransferRules = Record<TransferSourceKey, TransferRule>;
@@ -83,15 +109,14 @@ export function defaultTransferRules(): TransferRules {
   ) as TransferRules;
 }
 
-/** The saved lists over the defaults; kinds the app cannot move grain to are dropped. */
+/** The saved lists over the defaults; anything that is not a kind of container is dropped. */
 export function resolveTransferRules(rows: readonly TransferRuleRow[] | null | undefined): TransferRules {
   const rules = defaultTransferRules();
   for (const row of rows ?? []) {
     const source = sourceOf(row.source_type);
     if (!source) continue;
-    const possible: readonly string[] = source.destinations;
     rules[source.key] = {
-      types: possible.filter((type) => (row.destination_types ?? []).includes(type)),
+      types: DESTINATION_TYPES.filter((type) => (row.destination_types ?? []).includes(type)),
       excluded: Array.from(new Set((row.excluded_ids ?? []).map(String))),
     };
   }

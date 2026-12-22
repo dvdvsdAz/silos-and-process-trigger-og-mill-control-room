@@ -596,7 +596,7 @@ function formatBatchLabel(entry: InventoryEntry, siloType?: string) {
 /** The kinds of container the Silos transfer can move grain into, per kind it moves out of. */
 const SILO_TRANSFER_TYPES: Record<string, string[]> = {
   paddy_silo: ["dryer"],
-  dryer: ["paddy_silo", "mill_paddy_silo", "cooker", "boiler"],
+  dryer: ["paddy_silo", "mill_paddy_silo", "godown_silos", "cooker", "boiler"],
   rice_silo: ["rice_silo", "final_rice_silo"],
 };
 

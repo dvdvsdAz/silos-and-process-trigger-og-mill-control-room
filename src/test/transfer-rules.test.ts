@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  DESTINATION_TYPES,
+  TRANSFER_SOURCES,
+  isMovable,
   allowedDestinations,
   allowedSources,
   isDestinationAllowed,
@@ -53,10 +56,27 @@ describe("allowed destinations", () => {
     expect(ids(allowedSources(rules, { id: "d1", type: "dryer" }, places.slice(0, 3)))).toEqual(["p1", "p2"]);
   });
 
-  it("drops a destination kind the app cannot move grain to", () => {
+  it("lets every kind of container be picked as a destination for every other", () => {
     const rules = resolveTransferRules([
-      { source_type: "rice_silo", destination_types: ["dryer", "final_rice_silo"], excluded_ids: null },
+      { source_type: "rice_silo", destination_types: ["dryer", "paddy_silo", "not_a_place"], excluded_ids: null },
+      { source_type: "godown_silos", destination_types: ["final_rice_silo"], excluded_ids: null },
     ]);
-    expect(rules.rice_silo.types).toEqual(["final_rice_silo"]);
+    expect(rules.rice_silo.types).toEqual(["paddy_silo", "dryer"]);
+    expect(isDestinationAllowed(rules, "rice_silo", { id: "p1", type: "paddy_silo" })).toBe(true);
+    expect(rules.godown_silos.types).toEqual(["final_rice_silo"]);
+    for (const source of TRANSFER_SOURCES) {
+      let rule = { types: [] as string[], excluded: [] as string[] };
+      for (const type of DESTINATION_TYPES) rule = setDestinationType(rule, type, true, []);
+      expect(rule.types).toHaveLength(8);
+      expect(source.destinations.every((type) => isMovable(source.key, type))).toBe(true);
+    }
+  });
+
+  it("allows nothing out of godown and final rice silos until Settings says so", () => {
+    const rules = resolveTransferRules([]);
+    expect(allowedDestinations(rules, "godown_silos", places)).toEqual([]);
+    expect(allowedDestinations(rules, "final_rice_silo", places)).toEqual([]);
+    expect(isMovable("rice_silo", "paddy_silo")).toBe(false);
+    expect(isMovable("rice_silo", "final_rice_silo")).toBe(true);
   });
 });
