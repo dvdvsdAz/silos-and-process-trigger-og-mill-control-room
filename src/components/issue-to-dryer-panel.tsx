@@ -24,6 +24,8 @@ import { RouteNotice } from "@/components/route-notice";
 import { useRouteNotices } from "@/lib/use-route-notices";
 import { dryerSourceAllocations, newDryingSessionId } from "@/lib/dryer-issue";
 import { destinationsForAll, sourcesIntoAny } from "@/lib/transfer-rules";
+import { isRiceKind, PLACE_KIND_LABELS, STORAGE_KINDS, storageEntries } from "@/lib/storage-moves";
+import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { useTransferRules } from "@/lib/use-transfer-rules";
 import { useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { qtl, sentenceCaseProcess, ton } from "@/lib/format";
@@ -161,7 +163,7 @@ export function IssueToDryerPanel() {
           .select(
             "id, name, type, quantity, capacity, activity_status, drying_status, loading_process, loading_variety, loading_issue_id",
           )
-          .in("type", ["paddy_silo", "mill_paddy_silo"])
+          .in("type", [...STORAGE_KINDS])
           .order("type", { ascending: false })
           .order("name")
       ).data ?? [],
@@ -347,7 +349,20 @@ export function IssueToDryerPanel() {
     });
     return Array.from(map.values());
   }, [dryerHoldingEntries, dryerHoldingSources, initialBatches, issuedBatches, plantBatches]);
-  const siloInventory = (siloId: string) => buildPaddyEntries(siloId, issuedBatches, events);
+  // Rice and godown silos read their lots from their own records; paddy silos as before.
+  const lotRules = useTransferRules();
+  const riceRecords = useRiceLotRecords(
+    (silos as any[]).some(
+      (silo: any) =>
+        isRiceKind(silo.type) && lotRules[silo.type as "rice_silo"].types.includes("dryer"),
+    ),
+  );
+  const siloInventory = (siloId: string) => {
+    const silo: any = (silos as any[]).find((item: any) => String(item.id) === String(siloId));
+    return silo && (isRiceKind(silo.type) || silo.type === "godown_silos")
+      ? storageEntries(silo, { ...riceRecords, dryingEvents: events })
+      : buildPaddyEntries(siloId, issuedBatches, events);
+  };
   const activeBatches = [
     ...grouped.filter((batch) => batch.events.some((event: any) => event.status === "issued")),
     ...holdingGroups.filter((holding: any) =>
@@ -877,7 +892,7 @@ export function IssueToDryerPanel() {
                       key={silo.id}
                       id={String(silo.id)}
                       name={silo.name}
-                      type={silo.type === "mill_paddy_silo" ? "Mill Paddy Silo" : "Paddy Silo"}
+                      type={PLACE_KIND_LABELS[silo.type] ?? "Paddy Silo"}
                       quantity={Number(silo.quantity || 0)}
                       capacity={silo.capacity}
                       activity={silo.activity_status}

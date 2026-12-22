@@ -4823,12 +4823,32 @@ export type Database = {
           record_count: number
         }[]
       }
+      move_stock_between_storage: {
+        Args: {
+          p_destination_id: string
+          p_lots: Json
+          p_remarks?: string
+          p_source_id: string
+        }
+        Returns: number
+      }
       next_batch_number: { Args: Record<PropertyKey, never>; Returns: string }
       next_dryer_run_number: {
         Args: { p_dried_plant_batch_id: string; p_dryer_id: string }
         Returns: number
       }
       owner_exists: { Args: Record<PropertyKey, never>; Returns: boolean }
+      receive_into_machine: {
+        Args: {
+          p_event_at?: string
+          p_machine_id: string
+          p_quantity: number
+          p_source_batch_id: string
+          p_source_batch_type: string
+          p_source_place_id: string
+        }
+        Returns: string
+      }
       reconcile_dryer_storage_quantity: {
         Args: { p_dryer_id: string }
         Returns: undefined
@@ -5055,6 +5075,10 @@ export type Database = {
           run_number: number
           started_at: string
         }[]
+      }
+      take_from_godown_lots: {
+        Args: { p_godown_id: string; p_quantity: number }
+        Returns: undefined
       }
       unload_from_dried_batch: {
         Args: { p_dried_batch_id: string; p_unload_quantity: number }

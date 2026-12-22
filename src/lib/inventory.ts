@@ -289,6 +289,7 @@ function buildPaddyTimeline(siloId: string, issued: any[] = [], dryingEvents: an
               dried_plant_batch_id: event.dried_plant_batch_id || null,
               cooked_plant_batch_id: event.cooked_plant_batch_id || null,
               drying_session_id: event.drying_session_id || null,
+              paddy_issued_for_production_id: event.paddy_issued_for_production_id || null,
             }
           : {
               issue_name: loadEventBatchName(event),
@@ -315,6 +316,7 @@ function buildPaddyTimeline(siloId: string, issued: any[] = [], dryingEvents: an
               dried_plant_batch_id: event.dried_plant_batch_id || null,
               cooked_plant_batch_id: event.cooked_plant_batch_id || null,
               drying_session_id: event.drying_session_id || null,
+              paddy_issued_for_production_id: event.paddy_issued_for_production_id || null,
             },
         createdAt: new Date(event.unloaded_at || event.created_at || 0).getTime(),
         label: normalizeIssueName(loadEventBatchName(event, issueRecord?.issue_name)),
@@ -1152,11 +1154,52 @@ export function buildCurrentDryerEntries(
   }, []);
 }
 
+/**
+ * A move between two silos leaves one movement record: what arrived shows as lots of its
+ * own, with the batch, variety, process and process done it came with, and what left is
+ * taken from the silo's lots oldest first.
+ */
+export function withStorageMoves(
+  siloId: string,
+  entries: InventoryEntry[],
+  dryingEvents: any[] = [],
+): InventoryEntry[] {
+  const id = String(siloId);
+  const events = dryingEvents ?? [];
+  const arrivals = buildPaddyEntries(
+    id,
+    [],
+    events.filter((event: any) => String(event.unload_silo_id) === id),
+  );
+  let left = events.reduce(
+    (sum: number, event: any) =>
+      event.status === "unloaded" && String(event.paddy_silo_id) === id
+        ? sum + toNumber(event.qty)
+        : sum,
+    0,
+  );
+  const loadedTime = (entry: InventoryEntry) => new Date(entry.loadedAt || 0).getTime();
+  const all = [...entries, ...arrivals].sort((a, b) => loadedTime(a) - loadedTime(b));
+  if (left <= 0) return all;
+  return all.flatMap((entry) => {
+    const taken = Math.min(entry.quantity, left);
+    left -= taken;
+    const quantity = entry.quantity - taken;
+    return quantity > 0.0001 ? [{ ...entry, quantity }] : [];
+  });
+}
+
+/** Lots in a godown silo, from the movements into and out of it. */
+export function buildGodownEntries(siloId: string, dryingEvents: any[] = []): InventoryEntry[] {
+  return buildPaddyEntries(siloId, [], dryingEvents);
+}
+
 export function buildRiceEntries(
   siloId: string,
   productionRuns: any[] = [],
   riceSales: any[] = [],
   polishingRuns: any[] = [],
+  dryingEvents: any[] = [],
 ): InventoryEntry[] {
   const runEntries = (productionRuns ?? [])
     .filter((run: any) => String(run.rice_silo_id) === String(siloId))
@@ -1217,7 +1260,11 @@ export function buildRiceEntries(
       };
     });
 
-  return runEntries.filter((entry) => entry.quantity > 0);
+  return withStorageMoves(
+    siloId,
+    runEntries.filter((entry) => entry.quantity > 0),
+    dryingEvents,
+  );
 }
 
 export function buildRiceHistoryEntries(
@@ -1301,8 +1348,9 @@ function resolveFinalRiceMetadata(dest: any) {
 export function buildFinalRiceEntries(
   siloId: string,
   finalRiceDestinations: any[] = [],
+  dryingEvents: any[] = [],
 ): InventoryEntry[] {
-  return (finalRiceDestinations ?? [])
+  const polished = (finalRiceDestinations ?? [])
     .filter(
       (dest: any) =>
         String(dest.final_rice_silo_id) === String(siloId) &&
@@ -1340,6 +1388,7 @@ export function buildFinalRiceEntries(
         ],
       };
     });
+  return withStorageMoves(siloId, polished, dryingEvents);
 }
 
 export function buildFinalRiceHistoryEntries(
@@ -1427,7 +1476,13 @@ export function getDerivedQty(
   }
 
   if (silo.type === "rice_silo") {
-    const derivedQty = buildRiceEntries(silo.id, productionRuns, riceSales, polishingRuns).reduce(
+    const derivedQty = buildRiceEntries(
+      silo.id,
+      productionRuns,
+      riceSales,
+      polishingRuns,
+      dryingEvents,
+    ).reduce(
       (sum, entry) => sum + entry.quantity,
       0,
     );
@@ -1435,7 +1490,7 @@ export function getDerivedQty(
   }
 
   if (silo.type === "final_rice_silo") {
-    const derivedQty = buildFinalRiceEntries(silo.id, finalRiceDestinations).reduce(
+    const derivedQty = buildFinalRiceEntries(silo.id, finalRiceDestinations, dryingEvents).reduce(
       (sum, entry) => sum + entry.quantity,
       0,
     );

@@ -2439,9 +2439,15 @@ function PlantPage() {
 
   const paddySiloNameById = useMemo(() => new Map((paddySilos ?? []).map((s: any) => [s.id, s.name])), [paddySilos]);
   const godownsById = useMemo(() => new Map((godowns ?? []).map((g: any) => [g.id, g.name])), [godowns]);
+  // The other kinds a dryer may be unloaded into once Settings allows them.
+  const { data: moreUnloadPlaces = [] } = useQuery({
+    queryKey: ["storage-more-unload-places"],
+    queryFn: async () => (await supabase.from("storage_places").select("id, name, quantity, capacity, type, loading_process, loading_variety").in("type", ["dryer", "boiler", "rice_silo", "final_rice_silo"]).order("name")).data ?? [],
+    refetchInterval: 5000,
+  });
   const allUnloadDestinations = useMemo(
-    () => [...(paddySilos ?? []), ...(cookers ?? []), ...(godowns ?? [])],
-    [paddySilos, cookers, godowns],
+    () => [...(paddySilos ?? []), ...(cookers ?? []), ...(godowns ?? []), ...(moreUnloadPlaces as any[])],
+    [paddySilos, cookers, godowns, moreUnloadPlaces],
   );
 
   const cookerUnloadDestinations = useMemo(() => {
@@ -3550,7 +3556,7 @@ function PlantPage() {
   const [unloadDryerQuantities, setUnloadDryerQuantities] = useState<Record<string, string>>({});
   const [unloadTargets, setUnloadTargets] = useState<Record<string, string[]>>({});
   const [unloadTargetQuantities, setUnloadTargetQuantities] = useState<Record<string, Record<string, string>>>({});
-  const [unloadDestinationCategory, setUnloadDestinationCategory] = useState<Record<string, "paddy" | "mill_paddy" | "godown_silo" | "cooker" | "godown">>({});
+  const [unloadDestinationCategory, setUnloadDestinationCategory] = useState<Record<string, "paddy" | "mill_paddy" | "godown_silo" | "dryer" | "cooker" | "boiler" | "rice" | "final_rice" | "godown">>({});
   
   // State for Godown (lot-based) destinations: {batchId: [{lotNumber: string, qty: string}]}
   const [unloadGodownDestinations, setUnloadGodownDestinations] = useState<Record<string, Array<{lotNumber: string, qty: string}>>>({});
@@ -5433,7 +5439,11 @@ function PlantPage() {
                               { key: "paddy", label: "Paddy silos" },
                               { key: "mill_paddy", label: "Mill paddy silos" },
                               { key: "godown_silo", label: "Godown silos" },
+                              { key: "dryer", label: "Dryers" },
                               { key: "cooker", label: "Cookers" },
+                              { key: "boiler", label: "Boilers" },
+                              { key: "rice", label: "Rice silos" },
+                              { key: "final_rice", label: "Final rice silos" },
                               { key: "godown", label: "Godown" },
                             ] as const).map((categoryOption) => {
                               const activeCategory = unloadDestinationCategory[batchId] || "paddy";
@@ -5514,7 +5524,11 @@ function PlantPage() {
                                 );
                               }
                               
-                              // Handle regular destinations (Paddy, Mill Paddy, Godown silos, Cookers)
+                              // Every other kind of container, narrowed to what Settings allows for a dryer.
+                              const moreOfType = (type: string) =>
+                                (moreUnloadPlaces as any[]).filter(
+                                  (place: any) => place.type === type && String(place.id) !== String(batch.dryerId),
+                                );
                               const destinations = allowedDestinations(
                                 transferRules,
                                 "dryer",
@@ -5524,7 +5538,15 @@ function PlantPage() {
                                     ? ((paddySilos || []).filter((s: any) => String(s.type) === "mill_paddy_silo"))
                                     : category === "godown_silo"
                                       ? (godowns || [])
-                                      : (cookers || [])) as any[],
+                                      : category === "dryer"
+                                        ? moreOfType("dryer")
+                                        : category === "boiler"
+                                          ? moreOfType("boiler")
+                                          : category === "rice"
+                                            ? moreOfType("rice_silo")
+                                            : category === "final_rice"
+                                              ? moreOfType("final_rice_silo")
+                                              : (cookers || [])) as any[],
                               );
 
                               if (destinations.length === 0) {
@@ -5541,7 +5563,15 @@ function PlantPage() {
                                     ? "Mill Paddy Silo"
                                     : category === "godown_silo"
                                       ? "Godown silo"
-                                      : "Cooker";
+                                      : category === "dryer"
+                                        ? "Dryer"
+                                        : category === "boiler"
+                                          ? "Boiler"
+                                          : category === "rice"
+                                            ? "Rice Silo"
+                                            : category === "final_rice"
+                                              ? "Final Rice Silo"
+                                              : "Cooker";
                                 const isSelected = targetIds.includes(String(dest.id));
                                 // The card describes what the destination holds now, not the batch about to be unloaded into it.
                                 const destInventory = Number(dest.quantity || 0) > 0
@@ -5573,7 +5603,7 @@ function PlantPage() {
                                       });
                                     }}
                                     viewMode="graphics"
-                                    siloGraphicType={category === "paddy" || category === "mill_paddy" ? "paddy_silo" : category === "godown_silo" ? "godown" : "cooker"}
+                                    siloGraphicType={category === "paddy" || category === "mill_paddy" || category === "rice" || category === "final_rice" ? "paddy_silo" : category === "godown_silo" ? "godown" : category === "dryer" ? "dryer" : "cooker"}
                                   />
                                 );
                               });

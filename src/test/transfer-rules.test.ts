@@ -1,8 +1,8 @@
+import { movePath, storageEntries, storageMoveLots } from "@/lib/storage-moves";
 import { describe, expect, it } from "vitest";
 import {
   DESTINATION_TYPES,
   TRANSFER_SOURCES,
-  isMovable,
   destinationsForAll,
   sourcesIntoAny,
   allowedDestinations,
@@ -70,7 +70,7 @@ describe("allowed destinations", () => {
       let rule = { types: [] as string[], excluded: [] as string[] };
       for (const type of DESTINATION_TYPES) rule = setDestinationType(rule, type, true, []);
       expect(rule.types).toHaveLength(8);
-      expect(source.destinations.every((type) => isMovable(source.key, type))).toBe(true);
+      expect(movePath(source.key, "paddy_silo")).not.toBeNull();
     }
   });
 
@@ -78,8 +78,6 @@ describe("allowed destinations", () => {
     const rules = resolveTransferRules([]);
     expect(allowedDestinations(rules, "godown_silos", places)).toEqual([]);
     expect(allowedDestinations(rules, "final_rice_silo", places)).toEqual([]);
-    expect(isMovable("rice_silo", "paddy_silo")).toBe(false);
-    expect(isMovable("rice_silo", "final_rice_silo")).toBe(true);
   });
 });
 
@@ -92,7 +90,6 @@ describe("mill paddy silos into dryers", () => {
 
   it("keeps mill paddy silos out of Issue to Dryer until Settings switches Dryers on", () => {
     expect(ids(sourcesIntoAny(resolveTransferRules([]), silos, dryers))).toEqual(["p1", "p2"]);
-    expect(isMovable("mill_paddy_silo", "dryer")).toBe(true);
   });
 
   it("lists mill paddy silos once Dryers is switched on for them", () => {
@@ -103,5 +100,68 @@ describe("mill paddy silos into dryers", () => {
     // Only the dryers every selected silo may go into are offered.
     expect(ids(destinationsForAll(rules, [silos[0]!, silos[2]!], dryers))).toEqual(["d1"]);
     expect(ids(destinationsForAll(rules, [silos[0]!], dryers))).toEqual(["d1", "d2"]);
+  });
+});
+
+describe("moving grain between any two containers", () => {
+  it("knows which record moves grain for every pair of kinds", () => {
+    expect(movePath("godown_silos", "paddy_silo")).toBe("storage");
+    expect(movePath("final_rice_silo", "rice_silo")).toBe("storage");
+    expect(movePath("rice_silo", "dryer")).toBe("dryer_issue");
+    expect(movePath("godown_silos", "boiler")).toBe("cooker_issue");
+    expect(movePath("dryer", "dryer")).toBe("dryer_unload");
+    expect(movePath("boiler", "dryer")).toBe("cooker_unload");
+    expect(movePath("paddy_silo", "not_a_place")).toBeNull();
+  });
+
+  const events = [
+    {
+      id: "e1", status: "unloaded", qty: 40, unload_silo_id: "g1", paddy_silo_id: null,
+      created_at: "2026-01-01T00:00:00Z", unloaded_at: "2026-01-01T00:00:00Z",
+      variety: "Sona", process: "steam rice", process_done: "Dry-01:00:00",
+      issued_group_key: "Drying Batch 1", dried_plant_batch_id: "11111111-1111-4111-8111-111111111111",
+    },
+    {
+      id: "e2", status: "unloaded", qty: 30, unload_silo_id: "g1", paddy_silo_id: null,
+      created_at: "2026-01-02T00:00:00Z", unloaded_at: "2026-01-02T00:00:00Z",
+      variety: "BPT", process: "raw rice", issued_group_key: "Drying Batch 2",
+      dried_plant_batch_id: "22222222-2222-4222-8222-222222222222",
+    },
+  ];
+
+  it("takes the oldest lot first and keeps what each lot carries", () => {
+    const lots = storageMoveLots(storageEntries({ id: "g1", type: "godown_silos" }, { dryingEvents: events }), 50);
+    expect(lots.map((lot) => lot.quantity)).toEqual([40, 10]);
+    expect(lots[0]).toMatchObject({
+      batch_name: "Drying Batch 1", variety: "Sona", process: "steam rice", process_done: "Dry-01:00:00",
+      dried_plant_batch_id: "11111111-1111-4111-8111-111111111111",
+    });
+    expect(lots[1]).toMatchObject({ batch_name: "Drying Batch 2", variety: "BPT" });
+  });
+
+  it("shows what a move took out of one silo and brought into another", () => {
+    const moved = [
+      ...events,
+      {
+        id: "m1", status: "unloaded", qty: 40, paddy_silo_id: "g1", unload_silo_id: "r1",
+        created_at: "2026-01-03T00:00:00Z", unloaded_at: "2026-01-03T00:00:00Z",
+        variety: "Sona", process: "steam rice", process_done: "Dry-01:00:00", issued_group_key: "Drying Batch 1",
+      },
+    ];
+    const left = storageEntries({ id: "g1", type: "godown_silos" }, { dryingEvents: moved });
+    expect(left.map((entry) => [entry.sourceLabel, entry.quantity])).toEqual([["Drying Batch 2", 30]]);
+    const arrived = storageEntries({ id: "r1", type: "rice_silo" }, { dryingEvents: moved });
+    expect(arrived).toHaveLength(1);
+    expect(arrived[0]).toMatchObject({ quantity: 40, variety: "Sona", processDone: "Dry-01:00:00" });
+  });
+
+  it("takes a move out of a rice silo from its oldest production lot", () => {
+    const runs = [
+      { id: "run1", rice_silo_id: "r1", rice_qtl: 20, created_at: "2026-01-01T00:00:00Z" },
+      { id: "run2", rice_silo_id: "r1", rice_qtl: 15, created_at: "2026-01-02T00:00:00Z" },
+    ];
+    const out = [{ id: "m2", status: "unloaded", qty: 25, paddy_silo_id: "r1", unload_silo_id: "f1", created_at: "2026-01-05T00:00:00Z" }];
+    const left = storageEntries({ id: "r1", type: "rice_silo" }, { productionRuns: runs, dryingEvents: out });
+    expect(left.map((entry) => [entry.id, entry.quantity])).toEqual([["run2", 10]]);
   });
 });

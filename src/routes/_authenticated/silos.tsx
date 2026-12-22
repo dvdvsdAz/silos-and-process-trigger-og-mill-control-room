@@ -69,13 +69,14 @@ import {
 } from "@/lib/inventory";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 
-import { isCookerLikeType } from "@/lib/cooker-equipment";
+import { equipmentProcessDone, isCookerLikeType } from "@/lib/cooker-equipment";
 import { TransferSideBox } from "@/components/transfer-side-box";
 import { RouteNotice } from "@/components/route-notice";
 import { useRouteNotices } from "@/lib/use-route-notices";
 import { dryerSourceAllocations, newDryingSessionId, planDryerUnload } from "@/lib/dryer-issue";
-import { allowedDestinations } from "@/lib/transfer-rules";
+import { allowedDestinations, DESTINATION_TYPES } from "@/lib/transfer-rules";
 import { useTransferRules } from "@/lib/use-transfer-rules";
+import { isStorageKind, movePath, storageEntries, storageMoveLots } from "@/lib/storage-moves";
 import type { ProcessStep } from "@/lib/processes";
 const SILO_TYPES = [
   { key: "paddy_silo", label: "Paddy Silo" },
@@ -594,13 +595,13 @@ function formatBatchLabel(entry: InventoryEntry, siloType?: string) {
 }
 
 /** The kinds of container the Silos transfer can move grain into, per kind it moves out of. */
-const SILO_TRANSFER_TYPES: Record<string, string[]> = {
-  paddy_silo: ["dryer"],
-  // With no destination picked, a mill paddy silo is issued to the mill as before.
-  mill_paddy_silo: ["dryer"],
-  dryer: ["paddy_silo", "mill_paddy_silo", "godown_silos", "cooker", "boiler"],
-  rice_silo: ["rice_silo", "final_rice_silo"],
-};
+function siloTransferKinds(sourceType: string | null | undefined): string[] {
+  // A cooker or boiler is unloaded from Plant, where its finished cooking is picked.
+  if (!isStorageKind(sourceType) && sourceType !== "dryer") return [];
+  return DESTINATION_TYPES.filter((type) => movePath(sourceType, type) !== null);
+}
+/** A source that must name where its grain goes; the others may also leave the mill's stock. */
+const NEEDS_DESTINATION = ["paddy_silo", "godown_silos", "rice_silo", "dryer"];
 
 export const Route = createFileRoute("/_authenticated/silos")({
   head: () => ({ meta: [{ title: "Silos — Rice Mill Ops" }] }),
@@ -689,24 +690,59 @@ function Page() {
         p_storage_place_ids: [sourceId, ...(destinationId ? [destinationId] : [])],
       });
       if (availability.error) throw availability.error;
-      if (sourceCurrentQty < qtyValue)
+      if (sourceCurrentQty < qtyValue && sourceSilo.type !== "godown_silos")
         throw new Error(t("Selected silo does not have enough inventory to transfer"));
 
-      const toDryer = String(destinationId || "").trim() !== "";
-      if (sourceSilo.type === "paddy_silo" || (sourceSilo.type === "mill_paddy_silo" && toDryer)) {
-        if (!toDryer) throw new Error(t("Select a dryer as the destination"));
-        // The same record the Plant's Issue to Dryer makes, so the batch shows in its
+      const destinationSilo = String(destinationId || "").trim()
+        ? ((silosWithDerivedQty ?? []).find(
+            (silo: StorageSilo) => String(silo.id) === String(destinationId),
+          ) ?? null)
+        : null;
+      const path = destinationSilo ? movePath(sourceSilo.type, destinationSilo.type) : null;
+      if (isCookerLikeType(sourceSilo.type))
+        throw new Error(t("Unload a cooker or boiler from Plant, under its Unload tab."));
+      if (!destinationSilo && NEEDS_DESTINATION.includes(sourceSilo.type))
+        throw new Error(t("Select a destination for the transfer"));
+      const records = {
+        issued,
+        dryingEvents,
+        productionRuns,
+        riceSales,
+        polishingRuns,
+        finalRiceDestinations,
+      };
+
+      if (path === "storage") {
+        // One record for the move: each lot keeps its batch, variety, process and process done.
+        const { error } = await supabase.rpc("move_stock_between_storage", {
+          p_source_id: sourceId,
+          p_destination_id: destinationId,
+          p_lots: storageMoveLots(storageEntries(sourceSilo, records), qtyValue),
+          p_remarks: remarks || null,
+        });
+        if (error) throw error;
+        return t("Moved. The batch now shows in the destination.");
+      }
+
+      if (path === "dryer_issue" || path === "cooker_issue") {
+        // The same record the Plant's Issue makes, so the batch shows in the machine's
         // Active Batches and later in its Transferred Batches.
-        const entries = [
-          ...(sourceSilo.type === "mill_paddy_silo"
-            ? buildMillPaddyEntries(sourceId, dryingEvents ?? [])
-            : buildPaddyEntries(sourceId, issued ?? [], dryingEvents ?? [])),
-        ].sort(
-          (a: any, b: any) => new Date(a.loadedAt || 0).getTime() - new Date(b.loadedAt || 0).getTime(),
-        );
+        const entries = storageEntries(sourceSilo, records);
         const sourceAllocations = dryerSourceAllocations(entries, sourceId, qtyValue);
         if (sourceAllocations.length === 0)
           throw new Error(t("Selected silo does not have identifiable source lots to issue from"));
+        if (path === "cooker_issue") {
+          const boiler = destinationSilo?.type === "boiler";
+          const { error } = await supabase.rpc("issue_to_cooker", {
+            p_cooker_id: destinationId,
+            p_allocations: sourceAllocations,
+            p_process: equipmentProcessDone(boiler ? "boiler" : "cooker"),
+          });
+          if (error) throw error;
+          return boiler
+            ? t("Issued to Boiler. It now shows in Plant under the Boiler's Active Batches.")
+            : t("Issued to Cooker. It now shows in Plant under the Cooker's Active Batches.");
+        }
         const { error } = await supabase.rpc("start_drying_batch", {
           p_session_id: newDryingSessionId(),
           p_silo_ids: [sourceId],
@@ -907,6 +943,8 @@ function Page() {
       qc.invalidateQueries({ queryKey: ["silos-production-runs"] });
       qc.invalidateQueries({ queryKey: ["silos-polishing-runs"] });
       qc.invalidateQueries({ queryKey: ["silos-rice-sales"] });
+      qc.invalidateQueries({ queryKey: ["silos-godown-lot-inventory"] });
+      qc.invalidateQueries({ queryKey: ["silos-final-rice-destinations"] });
       setTransferDialogOpen(false);
       setTransferDestinationId("");
       setTransferQuantity("");
@@ -981,7 +1019,7 @@ function Page() {
         await supabase
           .from("drying_events")
           .select(
-            "id, qty, status, dryer_id, paddy_silo_id, unload_silo_id, plant_batch_id, drying_session_id, dried_plant_batch_id, cooked_plant_batch_id, dried_plant_batches(batch_number), created_at, unloaded_at, process, variety, process_done, issued_group_key, paddy_issued_for_production!drying_events_paddy_issued_for_production_id_fkey(issue_name, process, paddy_batches(batch_number, owner_name, variety, paddy_intakes(lot_number)))",
+            "id, qty, status, dryer_id, paddy_silo_id, unload_silo_id, plant_batch_id, drying_session_id, dried_plant_batch_id, cooked_plant_batch_id, paddy_issued_for_production_id, dried_plant_batches(batch_number), created_at, unloaded_at, process, variety, process_done, issued_group_key, paddy_issued_for_production!drying_events_paddy_issued_for_production_id_fkey(issue_name, process, paddy_batches(batch_number, owner_name, variety, paddy_intakes(lot_number)))",
           )
           .order("created_at", { ascending: false })
       ).data ?? [],
@@ -1498,26 +1536,27 @@ function Page() {
     const quantity = Number(silo?.quantity || 0);
     if (!silo || quantity <= 0) return [];
     const id = String(silo.id);
-    if (silo.type === "paddy_silo")
-      return lotsFromInventory(buildPaddyEntries(id, issued ?? [], dryingEvents ?? []));
-    if (silo.type === "mill_paddy_silo")
-      return lotsFromInventory(buildMillPaddyEntries(id, dryingEvents ?? []));
+    if (isStorageKind(silo.type))
+      return lotsFromInventory(
+        storageEntries(silo, {
+          issued,
+          dryingEvents,
+          productionRuns,
+          riceSales,
+          polishingRuns,
+          finalRiceDestinations,
+        }),
+      );
     if (silo.type === "dryer")
       return lotsFromInventory(buildCurrentDryerEntries(id, quantity, dryingEvents ?? []));
     if (isCookerLikeType(silo.type)) return lotsFromInventory(buildCookerEntries(id, dryingEvents ?? []));
-    if (silo.type === "rice_silo")
-      return lotsFromInventory(
-        buildRiceEntries(id, productionRuns ?? [], riceSales ?? [], polishingRuns ?? []),
-      );
-    if (silo.type === "final_rice_silo")
-      return lotsFromInventory(buildFinalRiceEntries(id, finalRiceDestinations ?? []));
     return [];
   };
   // What this dialog can move, narrowed to what Settings allows for this kind of container.
   const transferRules = useTransferRules();
   const transferDestinationOptions = useMemo(() => {
     if (!transferSourceSilo) return [] as StorageSilo[];
-    const supported = SILO_TRANSFER_TYPES[transferSourceSilo.type] ?? [];
+    const supported = siloTransferKinds(transferSourceSilo.type);
     return allowedDestinations(
       transferRules,
       transferSourceSilo.type,
@@ -1527,10 +1566,15 @@ function Page() {
       ),
     );
   }, [transferSourceSilo, silosWithDerivedQty, transferRules]);
-  // A mill paddy silo may also go out to the mill, which needs no destination.
-  const transferToMillPossible = transferSourceSilo?.type === "mill_paddy_silo";
-  const transferNeedsDestination =
-    !transferToMillPossible && (SILO_TRANSFER_TYPES[transferSourceSilo?.type ?? ""] ?? []).length > 0;
+  // A mill paddy silo may also go out to the mill, and a final rice silo out of stock,
+  // which need no destination.
+  const transferNoDestinationLabel =
+    transferSourceSilo?.type === "mill_paddy_silo"
+      ? t("To the mill — no destination")
+      : transferSourceSilo?.type === "final_rice_silo"
+        ? t("Out of stock — no destination")
+        : null;
+  const transferNeedsDestination = NEEDS_DESTINATION.includes(transferSourceSilo?.type ?? "");
   const transferDestinationSilo =
     transferDestinationOptions.find(
       (silo: StorageSilo) => String(silo.id) === String(transferDestinationId),
@@ -1634,9 +1678,10 @@ function Page() {
           productionRuns ?? [],
           riceSales ?? [],
           polishingRuns ?? [],
+          dryingEvents ?? [],
         );
       if (silo.type === "final_rice_silo")
-        return buildFinalRiceEntries(silo.id, finalRiceDestinations ?? []);
+        return buildFinalRiceEntries(silo.id, finalRiceDestinations ?? [], dryingEvents ?? []);
       return [] as InventoryEntry[];
     });
   }, [
@@ -1897,6 +1942,7 @@ function Page() {
             productionRuns ?? [],
             riceSales ?? [],
             polishingRuns ?? [],
+            dryingEvents ?? [],
           ),
         ),
       );
@@ -1904,7 +1950,7 @@ function Page() {
 
     if (selectedSilo.type === "final_rice_silo") {
       return addCookerUnloadEntries(
-        attachAnalysis(buildFinalRiceEntries(selectedSilo.id, finalRiceDestinations ?? [])),
+        attachAnalysis(buildFinalRiceEntries(selectedSilo.id, finalRiceDestinations ?? [], dryingEvents ?? [])),
       );
     }
 
@@ -2707,9 +2753,10 @@ function Page() {
                     productionRuns ?? [],
                     riceSales ?? [],
                     polishingRuns ?? [],
+                    dryingEvents ?? [],
                   )
                 : silo.type === "final_rice_silo"
-                  ? buildFinalRiceEntries(silo.id, finalRiceDestinations ?? [])
+                  ? buildFinalRiceEntries(silo.id, finalRiceDestinations ?? [], dryingEvents ?? [])
                   : [];
 
       inventory.forEach((entry: InventoryEntry) => {
@@ -2979,9 +3026,10 @@ function Page() {
                                 productionRuns ?? [],
                                 riceSales ?? [],
                                 polishingRuns ?? [],
+                                dryingEvents ?? [],
                               );
                             if (silo.type === "final_rice_silo")
-                              return buildFinalRiceEntries(silo.id, finalRiceDestinations ?? []);
+                              return buildFinalRiceEntries(silo.id, finalRiceDestinations ?? [], dryingEvents ?? []);
                             return [] as InventoryEntry[];
                           })();
                           const inventoryEntries: InventoryEntry[] = ["paddy_silo", "mill_paddy_silo"].includes(silo.type)
@@ -3271,24 +3319,24 @@ function Page() {
               <Select
                 value={transferDestinationId}
                 onValueChange={setTransferDestinationId}
-                disabled={transferDestinationOptions.length === 0}
+                disabled={transferDestinationOptions.length === 0 && !transferNoDestinationLabel}
               >
                 <SelectTrigger>
                   <SelectValue
                     placeholder={
-                      transferToMillPossible
-                        ? t("To the mill — no destination")
+                      transferNoDestinationLabel
+                        ? transferNoDestinationLabel
                         : transferDestinationOptions.length > 0
                         ? t("Choose destination")
                         : transferNeedsDestination
                           ? t("No destination is allowed in Settings")
-                          : t("No destination needed")
+                          : t("Unload this from Plant")
                     }
                   />
                 </SelectTrigger>
                 <SelectContent>
-                  {transferToMillPossible && (
-                    <SelectItem value="mill">{t("To the mill — no destination")}</SelectItem>
+                  {transferNoDestinationLabel && (
+                    <SelectItem value="mill">{transferNoDestinationLabel}</SelectItem>
                   )}
                   {transferDestinationOptions.map((option) => (
                     <SelectItem key={option.id} value={option.id}>

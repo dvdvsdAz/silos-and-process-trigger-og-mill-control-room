@@ -32,6 +32,8 @@ import { RouteNotice } from "@/components/route-notice";
 import { useRouteNotices } from "@/lib/use-route-notices";
 import { isDestinationAllowed } from "@/lib/transfer-rules";
 import { useTransferRules } from "@/lib/use-transfer-rules";
+import { isRiceKind, PLACE_KIND_LABELS, STORAGE_KINDS, storageEntries } from "@/lib/storage-moves";
+import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
@@ -1221,7 +1223,9 @@ type CookerUnloadDestinationCategory =
   | "paddy"
   | "mill_paddy"
   | "godown_silo"
+  | "dryer"
   | "cooker"
+  | "boiler"
   | "godown"
   | "rice"
   | "final_rice";
@@ -1354,7 +1358,7 @@ export function CookerWorkflow({
           .select(
             "id, name, type, quantity, capacity, activity_status, loading_process, loading_variety",
           )
-          .in("type", ["paddy_silo", "mill_paddy_silo"])
+          .in("type", [...STORAGE_KINDS])
           .order("name")
       ).data ?? [],
   });
@@ -1546,7 +1550,9 @@ export function CookerWorkflow({
             "paddy_silo",
             "mill_paddy_silo",
             "godown_silos",
+            "dryer",
             "cooker",
+            "boiler",
             "rice_silo",
             "final_rice_silo",
           ])
@@ -1638,10 +1644,28 @@ export function CookerWorkflow({
       ];
     });
 
+  // Rice and godown silos read their lots from their own records; paddy silos as before.
+  const lotRules = useTransferRules();
+  const riceRecords = useRiceLotRecords(
+    [...(silos as any[]), ...(destinations as any[])].some(
+      (place: any) =>
+        isRiceKind(place.type) &&
+        (lotRules[place.type as "rice_silo"].types.includes(equipment) ||
+          lotRules[equipment].types.includes(place.type)),
+    ),
+  );
+  const siloEntries = (siloId: string) => {
+    const place: any = [...(silos as any[]), ...(destinations as any[])].find(
+      (item: any) => String(item.id) === String(siloId),
+    );
+    return place && (isRiceKind(place.type) || place.type === "godown_silos")
+      ? storageEntries(place, { ...riceRecords, dryingEvents: dryerUnloadEvents })
+      : buildPaddyEntries(siloId, batches, dryerUnloadEvents);
+  };
   // What is in a silo right now, oldest first, each with the batch it belongs to.
   // Built from the movement record, so batches that already left the silo are not offered again.
   const sourceBatchesForSilo = (siloId: string) =>
-    [...buildPaddyEntries(siloId, batches, dryerUnloadEvents)]
+    [...siloEntries(siloId)]
       .sort(
         (a: any, b: any) => new Date(a.loadedAt || 0).getTime() - new Date(b.loadedAt || 0).getTime(),
       )
@@ -2235,7 +2259,7 @@ export function CookerWorkflow({
                       process: operation.source_process || operationMetadata(operation).process,
                       batchId: operation.id,
                     }))
-                : lotsFromInventory(buildPaddyEntries(String(id), batches, dryerUnloadEvents)),
+                : lotsFromInventory(siloEntries(String(id))),
           };
         }),
       },
@@ -2548,7 +2572,7 @@ export function CookerWorkflow({
             <Card className="p-4">
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="md:col-span-2">
-                  <Label>Paddy Silos</Label>
+                  <Label>Silos</Label>
                   {silos.length > 0 && issueSourceSilos.length === 0 && (
                     <p className="mt-2 text-sm text-muted-foreground">
                       {w("Settings allows no silo to be issued to this Cooker.")}
@@ -2559,7 +2583,7 @@ export function CookerWorkflow({
                       const siloId = String(silo.id);
                       const selected = sourceSiloIds.includes(siloId);
                       const eligibleBatches = sourceBatchesForSilo(siloId);
-                      const sourceInventory = buildPaddyEntries(siloId, batches, dryerUnloadEvents);
+                      const sourceInventory = siloEntries(siloId);
                       const sourceProcesses = Array.from(
                         new Set(
                           sourceInventory.map((item: any) => item.processStage).filter(Boolean),
@@ -2573,7 +2597,7 @@ export function CookerWorkflow({
                           <StorageActivityCard
                             id={siloId}
                             name={silo.name}
-                            type="Paddy Silo"
+                            type={PLACE_KIND_LABELS[silo.type] ?? "Paddy Silo"}
                             quantity={Number(silo.quantity || 0)}
                             capacity={silo.capacity}
                             processes={sourceProcesses}
@@ -3487,7 +3511,7 @@ export function CookerWorkflow({
                     )
                     .map(
                       (source: any) =>
-                        silos.find((silo: any) => String(silo.id) === String(source.source_silo_id))
+                        [...silos, ...destinations].find((silo: any) => String(silo.id) === String(source.source_silo_id))
                           ?.name,
                     )
                     .filter(Boolean);
@@ -4074,7 +4098,9 @@ export function CookerWorkflow({
                               { key: "paddy", label: "Paddy silos" },
                               { key: "mill_paddy", label: "Mill paddy silos" },
                               { key: "godown_silo", label: "Godown silos" },
-                              { key: "cooker", label: w("Cookers") },
+                              { key: "dryer", label: "Dryers" },
+                              { key: "cooker", label: "Cookers" },
+                              { key: "boiler", label: "Boilers" },
                               { key: "godown", label: "Godown" },
                               { key: "rice", label: "Rice silos" },
                               { key: "final_rice", label: "Final rice silos" },
@@ -4105,8 +4131,12 @@ export function CookerWorkflow({
                                     destination.type === "mill_paddy_silo") ||
                                   (unloadDestinationCategory === "godown_silo" &&
                                     destination.type === "godown_silos") ||
+                                  (unloadDestinationCategory === "dryer" &&
+                                    destination.type === "dryer") ||
                                   (unloadDestinationCategory === "cooker" &&
                                     destination.type === "cooker") ||
+                                  (unloadDestinationCategory === "boiler" &&
+                                    destination.type === "boiler") ||
                                   (unloadDestinationCategory === "godown" &&
                                     destination.type === "godown_silos") ||
                                   (unloadDestinationCategory === "rice" &&
@@ -4120,11 +4150,7 @@ export function CookerWorkflow({
                                 // so its card shows its own process and variety.
                                 const destinationInventory =
                                   Number(destination.quantity || 0) > 0
-                                    ? buildPaddyEntries(
-                                        String(destination.id),
-                                        batches,
-                                        dryerUnloadEvents,
-                                      )
+                                    ? siloEntries(String(destination.id))
                                     : [];
                                 return (
                                   <StorageActivityCard

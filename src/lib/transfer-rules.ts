@@ -1,62 +1,57 @@
 // Which containers grain may be moved into from each kind of container. The lists are
 // edited in Settings, where every kind of container can be picked as a destination for
-// every other. A kind with no saved row keeps the destinations the app has always offered.
-// A destination kind that is allowed includes every unit of that kind, also ones added
-// later, except the units the mill took out one by one.
-//
-// `destinations` are the kinds a screen can move grain to today, and are what is allowed
-// until Settings changes it. Any other kind can be switched on too; it is offered as soon
-// as a screen can make that movement.
+// every other, and every screen that moves grain offers exactly what is picked. A kind
+// with no saved row keeps the destinations below. A destination kind that is allowed
+// includes every unit of that kind, also ones added later, except the units the mill
+// took out one by one.
 
 export const TRANSFER_SOURCES = [
   {
     key: "paddy_silo",
     title: "Paddy silos",
-    where: "Silos and Plant — issue to Dryer, Cooker and Boiler",
+    where: "Silos — Unload / Transfer, and Plant — Issue to Dryer, Cooker and Boiler",
     destinations: ["dryer", "cooker", "boiler"],
   },
   {
     key: "mill_paddy_silo",
     title: "Mill paddy silos",
-    where: "Silos and Plant — issue to Cooker and Boiler, and to Dryer once switched on",
+    where: "Silos — Unload / Transfer, and Plant — Issue to Dryer, Cooker and Boiler",
     destinations: ["cooker", "boiler"],
-    // Can be moved by a screen, but stays off until Settings switches it on.
-    optional: ["dryer"],
   },
   {
     key: "godown_silos",
     title: "Godown silos",
-    where: "No screen moves grain out of these yet",
+    where: "Silos — Unload / Transfer, and Plant — Issue to Dryer, Cooker and Boiler",
     destinations: [],
   },
   {
     key: "dryer",
     title: "Dryers",
-    where: "Silos and Plant — unload Dryer",
+    where: "Plant — Unload Dryer, and Silos — Unload / Transfer",
     destinations: ["paddy_silo", "mill_paddy_silo", "godown_silos", "cooker", "boiler"],
   },
   {
     key: "cooker",
     title: "Cookers",
-    where: "Plant — unload Cooker",
+    where: "Plant — Unload Cooker",
     destinations: ["paddy_silo", "mill_paddy_silo", "godown_silos", "cooker", "rice_silo", "final_rice_silo"],
   },
   {
     key: "boiler",
     title: "Boilers",
-    where: "Plant — unload Boiler",
+    where: "Plant — Unload Boiler",
     destinations: ["paddy_silo", "mill_paddy_silo", "godown_silos", "cooker", "rice_silo", "final_rice_silo"],
   },
   {
     key: "rice_silo",
     title: "Rice silos",
-    where: "Silos — transfer",
+    where: "Silos — Unload / Transfer, and Plant — Issue to Dryer, Cooker and Boiler",
     destinations: ["rice_silo", "final_rice_silo"],
   },
   {
     key: "final_rice_silo",
     title: "Final rice silos",
-    where: "No screen moves grain out of these yet",
+    where: "Silos — Unload / Transfer, and Plant — Issue to Dryer, Cooker and Boiler",
     destinations: [],
   },
 ] as const;
@@ -77,15 +72,6 @@ export const PLACE_TYPE_LABELS: Record<string, string> = {
 
 /** Every kind of container, in the order Settings lists them as destinations. */
 export const DESTINATION_TYPES: readonly string[] = Object.keys(PLACE_TYPE_LABELS);
-
-/** True when a screen can already move grain from this kind of container into that kind. */
-export function isMovable(key: TransferSourceKey, type: string): boolean {
-  const source = sourceOf(key);
-  if (!source) return false;
-  const possible: readonly string[] = source.destinations;
-  const optional: readonly string[] = "optional" in source ? source.optional : [];
-  return possible.includes(type) || optional.includes(type);
-}
 
 export type TransferRule = { types: string[]; excluded: string[] };
 export type TransferRules = Record<TransferSourceKey, TransferRule>;

@@ -13,7 +13,6 @@ import {
   PLACE_TYPE_LABELS,
   TRANSFER_SOURCES,
   isDefaultTransferRule,
-  isMovable,
   setDestinationType,
   setDestinationUnit,
   type TransferRule,
@@ -48,7 +47,7 @@ export function TransferRulesCards() {
       </h2>
       <p className="mb-3 text-sm text-muted-foreground">
         {t(
-          "Open a kind of container and choose where its grain may be moved to. Every kind of container can be picked; open one to keep only some of its units. Only these show as choices in Silos and Plant.",
+          "Open a kind of container and choose where its grain may be moved to. Every kind of container can be picked; open one to keep only some of its units. Only these show as choices in Silos and Plant, in Issue, Unload and Unload / Transfer alike.",
         )}
       </p>
       <div className="grid gap-3">
@@ -190,9 +189,6 @@ function DestinationRow({
             <label htmlFor={switchId} className="font-medium">
               {label}
             </label>
-            {!isMovable(source.key, type) && (
-              <p className="text-xs text-muted-foreground">{t("No screen can move grain this way yet.")}</p>
-            )}
           </div>
           {on ? (
             <CollapsibleTrigger asChild>
