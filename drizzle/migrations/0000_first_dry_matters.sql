@@ -1,2 +1,0 @@
-ALTER TABLE public.mill_settings ADD COLUMN IF NOT EXISTS first_dry_matters boolean NOT NULL DEFAULT true;
-COMMENT ON COLUMN public.mill_settings.first_dry_matters IS 'When false, a drying done at the very start by only one of two batches is ignored by the grain mismatch check.';
