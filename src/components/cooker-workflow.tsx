@@ -30,6 +30,8 @@ import {
 import { qtl, sentenceCaseProcess } from "@/lib/format";
 import { RouteNotice } from "@/components/route-notice";
 import { useRouteNotices } from "@/lib/use-route-notices";
+import { isDestinationAllowed } from "@/lib/transfer-rules";
+import { useTransferRules } from "@/lib/use-transfer-rules";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
@@ -1704,6 +1706,18 @@ export function CookerWorkflow({
       ),
     [batches, driedBatches, dryerUnloadEvents, sourceSiloIds],
   );
+  // Only the silos and machines Settings allows for each other are offered when issuing.
+  const transferRules = useTransferRules();
+  const issueSourceSilos = (silos as any[]).filter((silo: any) =>
+    selectedCooker
+      ? isDestinationAllowed(transferRules, silo.type, selectedCooker)
+      : (cookers as any[]).some((cooker: any) => isDestinationAllowed(transferRules, silo.type, cooker)),
+  );
+  const issueCookers = (cookers as any[]).filter((cooker: any) =>
+    selectedSourceSilos.length > 0
+      ? selectedSourceSilos.every((silo: any) => isDestinationAllowed(transferRules, silo.type, cooker))
+      : (silos as any[]).some((silo: any) => isDestinationAllowed(transferRules, silo.type, cooker)),
+  );
   // A heads-up when this machine is not the next step in the process's planned route. Never a block.
   const routeWarning = useRouteNotices(
     selectedSourceBatches.map((item: any) => ({ batchId: sourceBatchId(item), process: item.process })),
@@ -2535,8 +2549,13 @@ export function CookerWorkflow({
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="md:col-span-2">
                   <Label>Paddy Silos</Label>
+                  {silos.length > 0 && issueSourceSilos.length === 0 && (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {w("Settings allows no silo to be issued to this Cooker.")}
+                    </p>
+                  )}
                   <div className="mt-2 grid gap-2 grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
-                    {silos.map((silo: any) => {
+                    {issueSourceSilos.map((silo: any) => {
                       const siloId = String(silo.id);
                       const selected = sourceSiloIds.includes(siloId);
                       const eligibleBatches = sourceBatchesForSilo(siloId);
@@ -2774,7 +2793,7 @@ export function CookerWorkflow({
                 <div className="md:col-span-2">
                   <Label>{w("Select Cooker")}</Label>
                   <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                    {cookers.map((cooker: any) => {
+                    {issueCookers.map((cooker: any) => {
                       const selected = String(cooker.id) === cookerId;
                       const operation = operations.find(
                         (item: any) =>
@@ -4079,6 +4098,7 @@ export function CookerWorkflow({
                             .filter(
                               (destination: any) =>
                                 String(destination.id) !== String(unloadOperation?.cooker_id) &&
+                                isDestinationAllowed(transferRules, equipment, destination) &&
                                 ((unloadDestinationCategory === "paddy" &&
                                   destination.type === "paddy_silo") ||
                                   (unloadDestinationCategory === "mill_paddy" &&

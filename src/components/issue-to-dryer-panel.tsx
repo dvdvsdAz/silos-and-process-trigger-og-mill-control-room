@@ -22,6 +22,9 @@ import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
 import { RouteNotice } from "@/components/route-notice";
 import { useRouteNotices } from "@/lib/use-route-notices";
+import { dryerSourceAllocations, newDryingSessionId } from "@/lib/dryer-issue";
+import { allowedDestinations } from "@/lib/transfer-rules";
+import { useTransferRules } from "@/lib/use-transfer-rules";
 import { useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { qtl, sentenceCaseProcess, ton } from "@/lib/format";
 import { toast } from "sonner";
@@ -418,6 +421,13 @@ export function IssueToDryerPanel() {
     new Set(selectedSiloInventory.map((entry: any) => entry.lotNumber).filter(Boolean)),
   );
   // A heads-up when drying is not the next step in the process's planned route. Never a block.
+  // Only the dryers Settings allows paddy silos to be issued to are offered.
+  const transferRules = useTransferRules();
+  const allowedDryers = allowedDestinations(
+    transferRules,
+    "paddy_silo",
+    (dryers as any[]).map((dryer: any) => ({ ...dryer, type: "dryer" })),
+  );
   const routeWarning = useRouteNotices(
     selectedSiloInventory.map((entry: any) => ({
       batchId: entry.sourceBatchId || entry.batchId || null,
@@ -485,45 +495,15 @@ export function IssueToDryerPanel() {
         throw new Error("Source and destination quantities must match");
       if (!eventsLoaded || !issuedBatchesLoaded)
         throw new Error("Silo contents are still loading. Please try again in a moment.");
-      const sessionId = `session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      const sessionId = newDryingSessionId();
       // Take from each selected silo oldest batch first, so every batch keeps its own history.
-      const sourceAllocations = selectedSilos.flatMap((selection) => {
-        let remaining = Number(selection.quantity || 0);
-        const rows: any[] = [];
-        selectedSiloInventory
-          .filter((entry: any) => String(entry.siloId) === String(selection.id))
-          .forEach((entry: any) => {
-            if (remaining <= 0.0001) return;
-            const quantity = Number(
-              Math.min(remaining, Number(entry.remainingQty ?? entry.quantity ?? 0)).toFixed(3),
-            );
-            if (quantity <= 0) return;
-            const sourceType = entry.sourceType || "paddy_batch";
-            rows.push({
-              source_silo_id: selection.id,
-              source_type: sourceType,
-              source_batch_id: entry.sourceBatchId || entry.batchId || null,
-              source_issue_id: sourceType === "paddy_batch" ? (entry.sourceItem?.id ?? null) : null,
-              quantity,
-            });
-            remaining -= quantity;
-          });
-        if (remaining > 0.0001) {
-          // Stock in the silo beyond what the batch records cover still moves with the last batch.
-          if (rows.length > 0) {
-            rows[rows.length - 1].quantity = Number((rows[rows.length - 1].quantity + remaining).toFixed(3));
-          } else {
-            rows.push({
-              source_silo_id: selection.id,
-              source_type: "silo_allocation",
-              source_batch_id: null,
-              source_issue_id: null,
-              quantity: Number(remaining.toFixed(3)),
-            });
-          }
-        }
-        return rows;
-      });
+      const sourceAllocations = selectedSilos.flatMap((selection) =>
+        dryerSourceAllocations(
+          selectedSiloInventory.filter((entry: any) => String(entry.siloId) === String(selection.id)),
+          selection.id,
+          Number(selection.quantity || 0),
+        ),
+      );
       if (sourceAllocations.length === 0) {
         throw new Error("Unable to identify the selected source batch");
       }
@@ -956,8 +936,13 @@ export function IssueToDryerPanel() {
             </div>
             <div className="md:col-span-2">
               <Label className="text-base font-semibold">{t("Select Dryers")}</Label>
+              {dryers.length > 0 && allowedDryers.length === 0 && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {t("Settings allows no dryer as a destination for paddy silos.")}
+                </p>
+              )}
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                {dryers.map((dryer: any) => {
+                {allowedDryers.map((dryer: any) => {
                   const selected = selectedDryers.find((item) => item.id === String(dryer.id));
                   const inventory = events
                     .filter(

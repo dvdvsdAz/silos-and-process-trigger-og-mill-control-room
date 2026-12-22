@@ -70,6 +70,13 @@ import {
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 
 import { isCookerLikeType } from "@/lib/cooker-equipment";
+import { TransferSideBox } from "@/components/transfer-side-box";
+import { RouteNotice } from "@/components/route-notice";
+import { useRouteNotices } from "@/lib/use-route-notices";
+import { dryerSourceAllocations, newDryingSessionId, planDryerUnload } from "@/lib/dryer-issue";
+import { allowedDestinations } from "@/lib/transfer-rules";
+import { useTransferRules } from "@/lib/use-transfer-rules";
+import type { ProcessStep } from "@/lib/processes";
 const SILO_TYPES = [
   { key: "paddy_silo", label: "Paddy Silo" },
   { key: "mill_paddy_silo", label: "Mill Paddy Silo" },
@@ -586,6 +593,13 @@ function formatBatchLabel(entry: InventoryEntry, siloType?: string) {
   return quantityText ? quantityText.slice(3) : "—";
 }
 
+/** The kinds of container the Silos transfer can move grain into, per kind it moves out of. */
+const SILO_TRANSFER_TYPES: Record<string, string[]> = {
+  paddy_silo: ["dryer"],
+  dryer: ["paddy_silo", "mill_paddy_silo", "cooker", "boiler"],
+  rice_silo: ["rice_silo", "final_rice_silo"],
+};
+
 export const Route = createFileRoute("/_authenticated/silos")({
   head: () => ({ meta: [{ title: "Silos — Rice Mill Ops" }] }),
   component: Page,
@@ -679,156 +693,63 @@ function Page() {
       if (sourceSilo.type === "paddy_silo") {
         if (String(destinationId || "").trim() === "")
           throw new Error(t("Select a dryer as the destination"));
-        const { data: destinationData, error: destinationError } = await supabase
-          .from("storage_places")
-          .select("quantity, capacity")
-          .eq("id", destinationId)
-          .maybeSingle();
-        if (destinationError) throw destinationError;
-        const destinationQty = Number(destinationData?.quantity ?? 0);
-        const destinationCapacity = destinationData?.capacity;
-        if (destinationCapacity != null && destinationQty + qtyValue > Number(destinationCapacity))
-          throw new Error(t("Destination dryer does not have enough remaining capacity"));
-
-        // Allocate from the silo's live queue of lots so we can preserve batch/process/variety
-        let remaining = qtyValue;
-        const entries = buildPaddyEntries(sourceId, issued ?? [], dryingEvents ?? []);
-        if ((entries ?? []).length === 0)
+        // The same record the Plant's Issue to Dryer makes, so the batch shows in its
+        // Active Batches and later in its Transferred Batches.
+        const entries = [...buildPaddyEntries(sourceId, issued ?? [], dryingEvents ?? [])].sort(
+          (a: any, b: any) => new Date(a.loadedAt || 0).getTime() - new Date(b.loadedAt || 0).getTime(),
+        );
+        const sourceAllocations = dryerSourceAllocations(entries, sourceId, qtyValue);
+        if (sourceAllocations.length === 0)
           throw new Error(t("Selected silo does not have identifiable source lots to issue from"));
-
-        const batchLabels = makeDryingBatchLabels(dryingEvents ?? [], entries.length);
-        let labelIndex = 0;
-
-        for (const entry of entries) {
-          if (remaining <= 0) break;
-          const take = Math.min(Number(entry.quantity || 0), remaining);
-          if (take <= 0) continue;
-          const batchId = entry.batchId;
-          if (!batchId)
-            throw new Error(t("Cannot issue to dryer because a source lot is missing batch linkage"));
-
-          const label = batchLabels[labelIndex] || `Drying batch ${labelIndex + 1}`;
-          labelIndex += 1;
-
-          const { data: createdIssue, error: createdIssueError } = await supabase
-            .from("paddy_issued_for_production")
-            .insert({
-              batch_id: batchId,
-              issued_qty: take,
-              issued_date: new Date().toISOString(),
-              issue_name: label,
-              process: entry.processStage || "raw rice",
-            })
-            .select("id")
-            .maybeSingle();
-          if (createdIssueError) throw createdIssueError;
-
-          const issuedId = createdIssue?.id;
-          const { error: insertDryingErr } = await supabase.from("drying_events").insert({
-            dryer_id: destinationId,
-            paddy_silo_id: sourceId,
-            qty: take,
-            status: "issued",
-            created_at: new Date().toISOString(),
-            issued_group_key: label,
-            paddy_issued_for_production_id: issuedId,
-          });
-          if (insertDryingErr) throw insertDryingErr;
-
-          remaining -= take;
-        }
-
-        if (remaining > 0)
-          throw new Error(t("Selected silo does not have enough inventory to transfer"));
-
-        const { error: sourceError } = await supabase
-          .from("storage_places")
-          .update({ quantity: Math.max(0, sourceCurrentQty - qtyValue) })
-          .eq("id", sourceId);
-        if (sourceError) throw sourceError;
-        const { error: destinationError2 } = await supabase
-          .from("storage_places")
-          .update({ quantity: destinationQty + qtyValue })
-          .eq("id", destinationId);
-        if (destinationError2) throw destinationError2;
-        return;
+        const { error } = await supabase.rpc("start_drying_batch", {
+          p_session_id: newDryingSessionId(),
+          p_silo_ids: [sourceId],
+          p_silo_quantities: [qtyValue],
+          p_silo_orders: [1],
+          p_dryer_ids: [destinationId],
+          p_dryer_quantities: [qtyValue],
+          p_dryer_orders: [1],
+          p_paddy_issued_for_production_id:
+            sourceAllocations[0]?.source_type === "paddy_batch"
+              ? ((entries[0] as any)?.sourceItem?.id ?? null)
+              : null,
+          p_source_allocations: sourceAllocations,
+        });
+        if (error) throw error;
+        return t("Issued to Dryer. It now shows in Plant under the Dryer's Active Batches.");
       }
 
       if (sourceSilo.type === "dryer") {
         if (String(destinationId || "").trim() === "")
           throw new Error(t("Select a destination for the transfer"));
-        const { data: destinationData, error: destinationError } = await supabase
-          .from("storage_places")
-          .select("quantity, capacity")
-          .eq("id", destinationId)
-          .maybeSingle();
-        if (destinationError) throw destinationError;
-        const destinationQty = Number(destinationData?.quantity ?? 0);
-        const destinationCapacity = destinationData?.capacity;
-        if (destinationCapacity != null && destinationQty + qtyValue > Number(destinationCapacity))
-          throw new Error(t("Destination silo does not have enough remaining capacity"));
-
-        const { data: sourceEvents, error: sourceEventsError } = await supabase
-          .from("drying_events")
-          .select("id, qty, paddy_issued_for_production_id, process, variety")
+        // The same unload the Plant starts, taken from the dryer's finished drying batches
+        // oldest first, so it shows in the Plant's Active Batches and is completed there.
+        const { data: driedRows, error: driedError } = await supabase
+          .from("dried_plant_batches")
+          .select("id, total_quantity, unloaded_quantity, remaining_quantity, started_at")
           .eq("dryer_id", sourceId)
-          .eq("status", "issued")
-          .order("created_at", { ascending: true });
-        if (sourceEventsError) throw sourceEventsError;
-
-        const rows: Array<any> = [];
-        let remainingUnload = qtyValue;
-        for (const event of sourceEvents ?? []) {
-          if (remainingUnload <= 0) break;
-          const availableQty = Number(event.qty || 0);
-          if (availableQty <= 0) continue;
-          const take = Math.min(availableQty, remainingUnload);
-          rows.push({
-            dryer_id: sourceId,
-            paddy_silo_id: null,
-            unload_silo_id: destinationId,
-            qty: take,
-            status: "unloaded",
-            created_at: new Date().toISOString(),
-            unloaded_at: new Date().toISOString(),
-            paddy_issued_for_production_id: event.paddy_issued_for_production_id,
-            process: event.process || null,
-            variety: event.variety || null,
-          });
-          remainingUnload -= take;
-        }
-
-        if (remainingUnload > 0) {
+          .order("started_at", { ascending: true });
+        if (driedError) throw driedError;
+        const { data: pendingRows, error: pendingError } = await supabase
+          .from("active_unload_batches")
+          .select("dried_plant_batch_id, unload_quantity")
+          .eq("dryer_id", sourceId)
+          .eq("status", "transfer_pending");
+        if (pendingError) throw pendingError;
+        const plan = planDryerUnload(driedRows ?? [], pendingRows ?? [], qtyValue);
+        if (plan === null)
           throw new Error(
-            t("Selected dryer does not have enough identified issued inventory to unload"),
+            t("This dryer does not have that much finished drying to unload. Finish the drying in Plant first."),
           );
+        for (const part of plan) {
+          const { error } = await supabase.rpc("start_unload_batch", {
+            p_dried_batch_id: part.driedBatchId,
+            p_unload_quantity: part.quantity,
+            p_allocations: [{ target_silo_id: destinationId, quantity: part.quantity, lot_number: null }],
+          });
+          if (error) throw error;
         }
-
-        const { error: insertError } = await supabase.from("drying_events").insert(rows);
-        if (insertError) throw insertError;
-
-        const { error: sourceError } = await supabase
-          .from("storage_places")
-          .update({ quantity: Math.max(0, sourceCurrentQty - qtyValue) })
-          .eq("id", sourceId);
-        if (sourceError) throw sourceError;
-        const transferredProcesses = Array.from(
-          new Set(rows.map((row) => row.process).filter(Boolean)),
-        );
-        const transferredVarieties = Array.from(
-          new Set(rows.map((row) => row.variety).filter(Boolean)),
-        );
-        const destinationMetadata = {
-          quantity: destinationQty + qtyValue,
-          loading_process: transferredProcesses.length === 1 ? transferredProcesses[0] : null,
-          loading_variety: transferredVarieties.length === 1 ? transferredVarieties[0] : null,
-        };
-        const { error: destinationError2 } = await supabase
-          .from("storage_places")
-          .update(destinationMetadata)
-          .eq("id", destinationId);
-        if (destinationError2) throw destinationError2;
-        return;
+        return t("Unload started. Complete it in Plant under Unload Dryer, Active Batches.");
       }
 
       if (sourceSilo.type === "mill_paddy_silo") {
@@ -970,8 +891,10 @@ function Page() {
 
       throw new Error(t("This silo type does not support unload transfers yet"));
     },
-    onSuccess: () => {
-      toast.success(t("Transfer completed"));
+    onSuccess: (result) => {
+      toast.success(typeof result === "string" ? result : t("Transfer completed"));
+      qc.invalidateQueries({ queryKey: ["active-unload-batches"] });
+      qc.invalidateQueries({ queryKey: ["silos-dried-plant-batches"] });
       qc.invalidateQueries({ queryKey: ["silos-storage-places"] });
       qc.invalidateQueries({ queryKey: ["silos-issued"] });
       qc.invalidateQueries({ queryKey: ["silos-drying-events"] });
@@ -1584,32 +1507,78 @@ function Page() {
       return lotsFromInventory(buildFinalRiceEntries(id, finalRiceDestinations ?? []));
     return [];
   };
+  // What this dialog can move, narrowed to what Settings allows for this kind of container.
+  const transferRules = useTransferRules();
   const transferDestinationOptions = useMemo(() => {
     if (!transferSourceSilo) return [] as StorageSilo[];
-
-    switch (transferSourceSilo.type) {
-      case "paddy_silo":
-        return (silosWithDerivedQty ?? []).filter((silo: StorageSilo) => silo.type === "dryer");
-      case "dryer":
-        return (silosWithDerivedQty ?? []).filter(
-          (silo: StorageSilo) =>
-            ["paddy_silo", "mill_paddy_silo", "cooker", "boiler"].includes(silo.type) &&
-            String(silo.id) !== String(transferSourceSilo.id),
-        );
-      case "mill_paddy_silo":
-        return [] as StorageSilo[];
-      case "rice_silo":
-        return (silosWithDerivedQty ?? []).filter(
-          (silo: StorageSilo) =>
-            ["rice_silo", "final_rice_silo"].includes(silo.type) &&
-            String(silo.id) !== String(transferSourceSilo.id),
-        );
-      case "final_rice_silo":
-        return [] as StorageSilo[];
-      default:
-        return [] as StorageSilo[];
+    const supported = SILO_TRANSFER_TYPES[transferSourceSilo.type] ?? [];
+    return allowedDestinations(
+      transferRules,
+      transferSourceSilo.type,
+      (silosWithDerivedQty ?? []).filter(
+        (silo: StorageSilo) =>
+          supported.includes(silo.type) && String(silo.id) !== String(transferSourceSilo.id),
+      ),
+    );
+  }, [transferSourceSilo, silosWithDerivedQty, transferRules]);
+  const transferNeedsDestination = (SILO_TRANSFER_TYPES[transferSourceSilo?.type ?? ""] ?? []).length > 0;
+  const transferDestinationSilo =
+    transferDestinationOptions.find(
+      (silo: StorageSilo) => String(silo.id) === String(transferDestinationId),
+    ) ?? null;
+  const transferSourceLots = grainLotsOf(transferSourceSilo);
+  const transferDestinationLots = grainLotsOf(transferDestinationSilo);
+  // A heads-up when the destination machine is not the next step in the planned route. Never a block.
+  const transferNextStep: ProcessStep | null =
+    transferDestinationSilo?.type === "dryer"
+      ? "dry"
+      : transferDestinationSilo?.type === "boiler"
+        ? "boil"
+        : transferDestinationSilo?.type === "cooker"
+          ? "steam"
+          : null;
+  const transferRouteWarning = useRouteNotices(
+    transferNextStep
+      ? transferSourceLots.map((lot) => ({ batchId: lot.batchId ?? null, process: lot.process }))
+      : [],
+    transferNextStep ?? "dry",
+  );
+  const submitTransfer = (muteRoute = false) => {
+    if (!transferSourceId) return;
+    const nextQty = Number(transferQuantity || 0);
+    if (!nextQty || nextQty <= 0) {
+      toast.error(t("Enter a positive quantity"));
+      return;
     }
-  }, [transferSourceSilo, silosWithDerivedQty]);
+    if (transferNeedsDestination && !transferDestinationSilo) {
+      toast.error(t("Select a compatible destination before transferring"));
+      return;
+    }
+    void mismatchGuard.run(
+      {
+        movement: "Storage transfer",
+        incoming: transferSourceLots,
+        destinations: transferDestinationSilo
+          ? [
+              {
+                id: String(transferDestinationSilo.id),
+                name: transferDestinationSilo.name,
+                inside: transferDestinationLots,
+              },
+            ]
+          : [],
+      },
+      async () => {
+        await unloadMutation.mutateAsync({
+          sourceId: transferSourceId,
+          destinationId: transferDestinationSilo ? String(transferDestinationSilo.id) : "",
+          quantity: nextQty,
+          remarks: transferRemarks,
+        });
+        if (muteRoute) transferRouteWarning.mute();
+      },
+    );
+  };
 
   const openTransferDialog = (siloId: string) => {
     setTransferSourceId(siloId);
@@ -3262,14 +3231,32 @@ function Page() {
       </Card>
 
       <Dialog open={transferDialogOpen} onOpenChange={setTransferDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("Unload / transfer inventory")}</DialogTitle>
             <DialogDescription>
-              {t("Move stock from")}{' '}{transferSourceSilo?.name || "the selected silo"} {' '}{t("to a compatible destination.")}</DialogDescription>
+              {t("Move stock from")}{' '}{transferSourceSilo?.name || "the selected silo"} {' '}{t("to a destination allowed in Settings.")}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TransferSideBox
+                heading={t("Unloading from")}
+                name={transferSourceSilo?.name ?? "—"}
+                kind={transferSourceSilo ? TYPE_LABELS[transferSourceSilo.type] : undefined}
+                lots={transferSourceLots}
+                quantity={Number(transferSourceSilo?.quantity || 0)}
+                capacity={transferSourceSilo?.capacity}
+              />
+              <TransferSideBox
+                heading={t("Destination")}
+                name={transferDestinationSilo?.name ?? null}
+                kind={transferDestinationSilo ? TYPE_LABELS[transferDestinationSilo.type] : undefined}
+                lots={transferDestinationLots}
+                quantity={Number(transferDestinationSilo?.quantity || 0)}
+                capacity={transferDestinationSilo?.capacity}
+              />
+            </div>
             <div className="space-y-2">
               <Label>{t("Destination")}</Label>
               <Select
@@ -3281,8 +3268,10 @@ function Page() {
                   <SelectValue
                     placeholder={
                       transferDestinationOptions.length > 0
-                        ? "Choose destination"
-                        : "No compatible destinations"
+                        ? t("Choose destination")
+                        : transferNeedsDestination
+                          ? t("No destination is allowed in Settings")
+                          : t("No destination needed")
                     }
                   />
                 </SelectTrigger>
@@ -3316,6 +3305,12 @@ function Page() {
                 onChange={(event) => setTransferRemarks(event.target.value)}
               />
             </div>
+            <RouteNotice messages={transferRouteWarning.messages} />
+            {transferRouteWarning.canMute && (
+              <p className="text-sm text-muted-foreground">
+                {t("Turning the warnings off for this batch alerts the Owner.")}
+              </p>
+            )}
           </div>
 
           <DialogFooter>
@@ -3323,48 +3318,25 @@ function Page() {
               {t("Cancel")}</Button>
             <Button
               type="button"
-              onClick={() => {
-                if (!transferSourceId) return;
-                const nextQty = Number(transferQuantity || 0);
-                if (!nextQty || nextQty <= 0) {
-                  toast.error(t("Enter a positive quantity"));
-                  return;
-                }
-                const destinationRequired = transferDestinationOptions.length > 0;
-                if (destinationRequired && !transferDestinationId) {
-                  toast.error(t("Select a compatible destination before transferring"));
-                  return;
-                }
-                const destinationSilo = (silosWithDerivedQty ?? []).find(
-                  (silo: StorageSilo) => String(silo.id) === String(transferDestinationId),
-                );
-                void mismatchGuard.run(
-                  {
-                    movement: "Storage transfer",
-                    incoming: grainLotsOf(transferSourceSilo),
-                    destinations: destinationSilo
-                      ? [
-                          {
-                            id: String(destinationSilo.id),
-                            name: destinationSilo.name,
-                            inside: grainLotsOf(destinationSilo),
-                          },
-                        ]
-                      : [],
-                  },
-                  () =>
-                    unloadMutation.mutateAsync({
-                      sourceId: transferSourceId,
-                      destinationId: transferDestinationId,
-                      quantity: nextQty,
-                      remarks: transferRemarks,
-                    }),
-                );
-              }}
+              onClick={() => submitTransfer()}
               disabled={unloadMutation.isPending}
             >
-              {unloadMutation.isPending ? "Saving..." : "Confirm transfer"}
+              {unloadMutation.isPending
+                ? t("Saving...")
+                : transferRouteWarning.messages.length > 0
+                  ? t("Transfer anyway")
+                  : t("Confirm transfer")}
             </Button>
+            {transferRouteWarning.canMute && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => submitTransfer(true)}
+                disabled={unloadMutation.isPending}
+              >
+                {t("Transfer & don't warn again for this batch")}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

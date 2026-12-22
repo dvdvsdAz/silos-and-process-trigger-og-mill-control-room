@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import {
+  allowedDestinations,
+  allowedSources,
+  isDestinationAllowed,
+  resolveTransferRules,
+  setDestinationType,
+  setDestinationUnit,
+} from "@/lib/transfer-rules";
+
+const places = [
+  { id: "p1", type: "paddy_silo" },
+  { id: "p2", type: "paddy_silo" },
+  { id: "m1", type: "mill_paddy_silo" },
+  { id: "d1", type: "dryer" },
+  { id: "c1", type: "cooker" },
+  { id: "g1", type: "godown_silos" },
+];
+const ids = (list: Array<{ id: string }>) => list.map((place) => place.id);
+
+describe("allowed destinations", () => {
+  it("keeps today's destinations until Settings changes them", () => {
+    const rules = resolveTransferRules([]);
+    expect(ids(allowedDestinations(rules, "paddy_silo", places))).toEqual(["d1", "c1"]);
+    expect(ids(allowedDestinations(rules, "dryer", places))).toEqual(["p1", "p2", "m1", "c1", "g1"]);
+    expect(ids(allowedDestinations(rules, "cooker", places))).toEqual(["p1", "p2", "m1", "c1", "g1"]);
+  });
+
+  it("allows a dryer to go to Paddy silo 1 but not Paddy silo 2", () => {
+    const rules = resolveTransferRules([
+      { source_type: "dryer", destination_types: ["paddy_silo"], excluded_ids: ["p2"] },
+    ]);
+    expect(ids(allowedDestinations(rules, "dryer", places))).toEqual(["p1"]);
+    expect(isDestinationAllowed(rules, "dryer", { id: "p2", type: "paddy_silo" })).toBe(false);
+  });
+
+  it("selects every unit when a kind is picked, and lets single units be removed", () => {
+    const start = { types: [] as string[], excluded: [] as string[] };
+    const picked = setDestinationType(start, "paddy_silo", true, ["p1", "p2"]);
+    expect(picked).toEqual({ types: ["paddy_silo"], excluded: [] });
+    const without = setDestinationUnit(picked, "p2", false);
+    expect(without.excluded).toEqual(["p2"]);
+    expect(setDestinationUnit(without, "p2", true).excluded).toEqual([]);
+    expect(setDestinationType(without, "paddy_silo", false, ["p1", "p2"])).toEqual({ types: [], excluded: [] });
+  });
+
+  it("shows only the sources that may go into the chosen machine", () => {
+    const rules = resolveTransferRules([
+      { source_type: "mill_paddy_silo", destination_types: [], excluded_ids: [] },
+      { source_type: "paddy_silo", destination_types: ["cooker", "dryer"], excluded_ids: ["c1"] },
+    ]);
+    expect(ids(allowedSources(rules, { id: "c1", type: "cooker" }, places.slice(0, 3)))).toEqual([]);
+    expect(ids(allowedSources(rules, { id: "d1", type: "dryer" }, places.slice(0, 3)))).toEqual(["p1", "p2"]);
+  });
+
+  it("drops a destination kind the app cannot move grain to", () => {
+    const rules = resolveTransferRules([
+      { source_type: "rice_silo", destination_types: ["dryer", "final_rice_silo"], excluded_ids: null },
+    ]);
+    expect(rules.rice_silo.types).toEqual(["final_rice_silo"]);
+  });
+});

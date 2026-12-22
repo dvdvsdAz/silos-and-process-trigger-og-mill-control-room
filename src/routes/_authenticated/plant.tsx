@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { processKey } from "@/lib/processes";
 import { useProcesses } from "@/lib/use-processes";
+import { allowedDestinations } from "@/lib/transfer-rules";
+import { useTransferRules } from "@/lib/use-transfer-rules";
 import { useEffect, useMemo, useState, useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/db";
@@ -195,6 +197,8 @@ function normalizeProcess(value: any) {
 
 function PlantPage() {
   const { t } = useLanguage();
+  // Only the destinations Settings allows for a dryer are offered when unloading it.
+  const transferRules = useTransferRules();
   // A heads-up when grain is unloaded into a container that holds different grain. Never a block.
   const mismatchGuard = useMismatchGuard();
   useProcesses();
@@ -5511,13 +5515,17 @@ function PlantPage() {
                               }
                               
                               // Handle regular destinations (Paddy, Mill Paddy, Godown silos, Cookers)
-                              const destinations = category === "paddy"
-                                ? ((paddySilos || []).filter((s: any) => String(s.type) === "paddy_silo"))
-                                : category === "mill_paddy"
-                                  ? ((paddySilos || []).filter((s: any) => String(s.type) === "mill_paddy_silo"))
-                                  : category === "godown_silo"
-                                    ? (godowns || [])
-                                    : (cookers || []);
+                              const destinations = allowedDestinations(
+                                transferRules,
+                                "dryer",
+                                (category === "paddy"
+                                  ? ((paddySilos || []).filter((s: any) => String(s.type) === "paddy_silo"))
+                                  : category === "mill_paddy"
+                                    ? ((paddySilos || []).filter((s: any) => String(s.type) === "mill_paddy_silo"))
+                                    : category === "godown_silo"
+                                      ? (godowns || [])
+                                      : (cookers || [])) as any[],
+                              );
 
                               if (destinations.length === 0) {
                                 return (

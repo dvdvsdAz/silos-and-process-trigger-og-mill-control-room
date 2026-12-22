@@ -4288,6 +4288,31 @@ export type Database = {
         }
         Relationships: []
       }
+      transfer_destination_rules: {
+        Row: {
+          destination_types: string[]
+          excluded_ids: string[]
+          source_type: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          destination_types?: string[]
+          excluded_ids?: string[]
+          source_type: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          destination_types?: string[]
+          excluded_ids?: string[]
+          source_type?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       uploaded_rows_archive: {
         Row: {
           archive_id: number
