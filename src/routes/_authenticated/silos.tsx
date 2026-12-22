@@ -596,6 +596,8 @@ function formatBatchLabel(entry: InventoryEntry, siloType?: string) {
 /** The kinds of container the Silos transfer can move grain into, per kind it moves out of. */
 const SILO_TRANSFER_TYPES: Record<string, string[]> = {
   paddy_silo: ["dryer"],
+  // With no destination picked, a mill paddy silo is issued to the mill as before.
+  mill_paddy_silo: ["dryer"],
   dryer: ["paddy_silo", "mill_paddy_silo", "godown_silos", "cooker", "boiler"],
   rice_silo: ["rice_silo", "final_rice_silo"],
 };
@@ -690,12 +692,16 @@ function Page() {
       if (sourceCurrentQty < qtyValue)
         throw new Error(t("Selected silo does not have enough inventory to transfer"));
 
-      if (sourceSilo.type === "paddy_silo") {
-        if (String(destinationId || "").trim() === "")
-          throw new Error(t("Select a dryer as the destination"));
+      const toDryer = String(destinationId || "").trim() !== "";
+      if (sourceSilo.type === "paddy_silo" || (sourceSilo.type === "mill_paddy_silo" && toDryer)) {
+        if (!toDryer) throw new Error(t("Select a dryer as the destination"));
         // The same record the Plant's Issue to Dryer makes, so the batch shows in its
         // Active Batches and later in its Transferred Batches.
-        const entries = [...buildPaddyEntries(sourceId, issued ?? [], dryingEvents ?? [])].sort(
+        const entries = [
+          ...(sourceSilo.type === "mill_paddy_silo"
+            ? buildMillPaddyEntries(sourceId, dryingEvents ?? [])
+            : buildPaddyEntries(sourceId, issued ?? [], dryingEvents ?? [])),
+        ].sort(
           (a: any, b: any) => new Date(a.loadedAt || 0).getTime() - new Date(b.loadedAt || 0).getTime(),
         );
         const sourceAllocations = dryerSourceAllocations(entries, sourceId, qtyValue);
@@ -1521,7 +1527,10 @@ function Page() {
       ),
     );
   }, [transferSourceSilo, silosWithDerivedQty, transferRules]);
-  const transferNeedsDestination = (SILO_TRANSFER_TYPES[transferSourceSilo?.type ?? ""] ?? []).length > 0;
+  // A mill paddy silo may also go out to the mill, which needs no destination.
+  const transferToMillPossible = transferSourceSilo?.type === "mill_paddy_silo";
+  const transferNeedsDestination =
+    !transferToMillPossible && (SILO_TRANSFER_TYPES[transferSourceSilo?.type ?? ""] ?? []).length > 0;
   const transferDestinationSilo =
     transferDestinationOptions.find(
       (silo: StorageSilo) => String(silo.id) === String(transferDestinationId),
@@ -3267,7 +3276,9 @@ function Page() {
                 <SelectTrigger>
                   <SelectValue
                     placeholder={
-                      transferDestinationOptions.length > 0
+                      transferToMillPossible
+                        ? t("To the mill — no destination")
+                        : transferDestinationOptions.length > 0
                         ? t("Choose destination")
                         : transferNeedsDestination
                           ? t("No destination is allowed in Settings")
@@ -3276,6 +3287,9 @@ function Page() {
                   />
                 </SelectTrigger>
                 <SelectContent>
+                  {transferToMillPossible && (
+                    <SelectItem value="mill">{t("To the mill — no destination")}</SelectItem>
+                  )}
                   {transferDestinationOptions.map((option) => (
                     <SelectItem key={option.id} value={option.id}>
                       {option.name} ({TYPE_LABELS[option.type] || option.type})

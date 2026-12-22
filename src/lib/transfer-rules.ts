@@ -18,8 +18,10 @@ export const TRANSFER_SOURCES = [
   {
     key: "mill_paddy_silo",
     title: "Mill paddy silos",
-    where: "Plant — issue to Cooker and Boiler",
+    where: "Silos and Plant — issue to Cooker and Boiler, and to Dryer once switched on",
     destinations: ["cooker", "boiler"],
+    // Can be moved by a screen, but stays off until Settings switches it on.
+    optional: ["dryer"],
   },
   {
     key: "godown_silos",
@@ -78,8 +80,11 @@ export const DESTINATION_TYPES: readonly string[] = Object.keys(PLACE_TYPE_LABEL
 
 /** True when a screen can already move grain from this kind of container into that kind. */
 export function isMovable(key: TransferSourceKey, type: string): boolean {
-  const possible: readonly string[] = sourceOf(key)?.destinations ?? [];
-  return possible.includes(type);
+  const source = sourceOf(key);
+  if (!source) return false;
+  const possible: readonly string[] = source.destinations;
+  const optional: readonly string[] = "optional" in source ? source.optional : [];
+  return possible.includes(type) || optional.includes(type);
 }
 
 export type TransferRule = { types: string[]; excluded: string[] };
@@ -151,6 +156,28 @@ export function allowedSources<T extends Place>(
   places: readonly T[] | null | undefined,
 ): T[] {
   return (places ?? []).filter((place) => isDestinationAllowed(rules, place.type, destination));
+}
+
+/** The containers that may go into at least one of `destinations`. */
+export function sourcesIntoAny<T extends Place>(
+  rules: TransferRules,
+  sources: readonly T[] | null | undefined,
+  destinations: readonly Place[] | null | undefined,
+): T[] {
+  return (sources ?? []).filter((source) =>
+    (destinations ?? []).some((destination) => isDestinationAllowed(rules, source.type, destination)),
+  );
+}
+
+/** The destinations every one of `sources` may go into. */
+export function destinationsForAll<T extends Place>(
+  rules: TransferRules,
+  sources: readonly Place[] | null | undefined,
+  destinations: readonly T[] | null | undefined,
+): T[] {
+  return (destinations ?? []).filter((destination) =>
+    (sources ?? []).every((source) => isDestinationAllowed(rules, source.type, destination)),
+  );
 }
 
 /** Switching a kind on allows every unit of it; switching it off also forgets its removed units. */

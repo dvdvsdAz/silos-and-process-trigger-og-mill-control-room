@@ -23,7 +23,7 @@ import { BatchHistory } from "@/components/batch-history";
 import { RouteNotice } from "@/components/route-notice";
 import { useRouteNotices } from "@/lib/use-route-notices";
 import { dryerSourceAllocations, newDryingSessionId } from "@/lib/dryer-issue";
-import { allowedDestinations } from "@/lib/transfer-rules";
+import { destinationsForAll, sourcesIntoAny } from "@/lib/transfer-rules";
 import { useTransferRules } from "@/lib/use-transfer-rules";
 import { useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { qtl, sentenceCaseProcess, ton } from "@/lib/format";
@@ -159,9 +159,10 @@ export function IssueToDryerPanel() {
         await supabase
           .from("storage_places")
           .select(
-            "id, name, quantity, capacity, activity_status, drying_status, loading_process, loading_variety, loading_issue_id",
+            "id, name, type, quantity, capacity, activity_status, drying_status, loading_process, loading_variety, loading_issue_id",
           )
-          .eq("type", "paddy_silo")
+          .in("type", ["paddy_silo", "mill_paddy_silo"])
+          .order("type", { ascending: false })
           .order("name")
       ).data ?? [],
   });
@@ -421,13 +422,20 @@ export function IssueToDryerPanel() {
     new Set(selectedSiloInventory.map((entry: any) => entry.lotNumber).filter(Boolean)),
   );
   // A heads-up when drying is not the next step in the process's planned route. Never a block.
-  // Only the dryers Settings allows paddy silos to be issued to are offered.
+  // Only the silos Settings lets go into a dryer are offered, and only the dryers every
+  // selected silo may go into.
   const transferRules = useTransferRules();
-  const allowedDryers = allowedDestinations(
-    transferRules,
-    "paddy_silo",
-    (dryers as any[]).map((dryer: any) => ({ ...dryer, type: "dryer" })),
+  const dryerPlaces = (dryers as any[]).map((dryer: any) => ({ ...dryer, type: "dryer" }));
+  const sourceSilos = sourcesIntoAny(transferRules, silos as any[], dryerPlaces);
+  const pickedSilos = sourceSilos.filter((silo: any) =>
+    selectedSilos.some((item) => item.id === String(silo.id)),
   );
+  const allowedDryers =
+    pickedSilos.length > 0
+      ? destinationsForAll(transferRules, pickedSilos, dryerPlaces)
+      : dryerPlaces.filter((dryer: any) =>
+          sourceSilos.some((silo: any) => sourcesIntoAny(transferRules, [silo], [dryer]).length > 0),
+        );
   const routeWarning = useRouteNotices(
     selectedSiloInventory.map((entry: any) => ({
       batchId: entry.sourceBatchId || entry.batchId || null,
@@ -848,9 +856,14 @@ export function IssueToDryerPanel() {
         <Card className="p-4">
           <div className="grid gap-6 md:grid-cols-2">
             <div className="md:col-span-2">
-              <Label className="text-base font-semibold">{t("Select Paddy Silos")}</Label>
+              <Label className="text-base font-semibold">{t("Select Silos")}</Label>
+              {silos.length > 0 && dryers.length > 0 && sourceSilos.length === 0 && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {t("Settings allows no silo to be issued to a dryer.")}
+                </p>
+              )}
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                {silos.map((silo: any) => {
+                {sourceSilos.map((silo: any) => {
                   const selected = selectedSilos.find((item) => item.id === String(silo.id));
                   const inventory = siloInventory(String(silo.id));
                   const processes = Array.from(
@@ -864,7 +877,7 @@ export function IssueToDryerPanel() {
                       key={silo.id}
                       id={String(silo.id)}
                       name={silo.name}
-                      type="Paddy Silo"
+                      type={silo.type === "mill_paddy_silo" ? "Mill Paddy Silo" : "Paddy Silo"}
                       quantity={Number(silo.quantity || 0)}
                       capacity={silo.capacity}
                       activity={silo.activity_status}
@@ -917,7 +930,7 @@ export function IssueToDryerPanel() {
                     )) : <div className="text-sm text-muted-foreground">{t("No current input batches.")}</div>}
                   </div>
                 </>
-              ) : <div className="text-sm text-muted-foreground">{t("Select one or more paddy silos to view their details.")}</div>}
+              ) : <div className="text-sm text-muted-foreground">{t("Select one or more silos to view their details.")}</div>}
             </Card>
             <div className="md:col-span-2 mt-4 w-full space-y-3 rounded-2xl border border-border bg-slate-50 p-4">
               <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("Selected silo quantities")}</div>
@@ -932,13 +945,13 @@ export function IssueToDryerPanel() {
                   />
                   <Input type="number" min="0.001" step="0.001" value={item.quantity || ""} onChange={(event) => updateQuantity(selectedSilos, setSelectedSilos, item.id, event.target.value)} />
                 </div>
-              )) : <div className="text-sm text-muted-foreground">{t("Select a paddy silo to enter its quantity.")}</div>}
+              )) : <div className="text-sm text-muted-foreground">{t("Select a silo to enter its quantity.")}</div>}
             </div>
             <div className="md:col-span-2">
               <Label className="text-base font-semibold">{t("Select Dryers")}</Label>
-              {dryers.length > 0 && allowedDryers.length === 0 && (
+              {dryers.length > 0 && sourceSilos.length > 0 && allowedDryers.length === 0 && (
                 <p className="mt-2 text-sm text-muted-foreground">
-                  {t("Settings allows no dryer as a destination for paddy silos.")}
+                  {t("Settings allows no dryer that all the selected silos may go into.")}
                 </p>
               )}
               <div className="mt-3 grid gap-3 sm:grid-cols-2">

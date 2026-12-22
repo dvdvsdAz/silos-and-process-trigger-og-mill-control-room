@@ -3,6 +3,8 @@ import {
   DESTINATION_TYPES,
   TRANSFER_SOURCES,
   isMovable,
+  destinationsForAll,
+  sourcesIntoAny,
   allowedDestinations,
   allowedSources,
   isDestinationAllowed,
@@ -78,5 +80,28 @@ describe("allowed destinations", () => {
     expect(allowedDestinations(rules, "final_rice_silo", places)).toEqual([]);
     expect(isMovable("rice_silo", "paddy_silo")).toBe(false);
     expect(isMovable("rice_silo", "final_rice_silo")).toBe(true);
+  });
+});
+
+describe("mill paddy silos into dryers", () => {
+  const silos = places.slice(0, 3);
+  const dryers = [
+    { id: "d1", type: "dryer" },
+    { id: "d2", type: "dryer" },
+  ];
+
+  it("keeps mill paddy silos out of Issue to Dryer until Settings switches Dryers on", () => {
+    expect(ids(sourcesIntoAny(resolveTransferRules([]), silos, dryers))).toEqual(["p1", "p2"]);
+    expect(isMovable("mill_paddy_silo", "dryer")).toBe(true);
+  });
+
+  it("lists mill paddy silos once Dryers is switched on for them", () => {
+    const rules = resolveTransferRules([
+      { source_type: "mill_paddy_silo", destination_types: ["cooker", "dryer"], excluded_ids: ["d2"] },
+    ]);
+    expect(ids(sourcesIntoAny(rules, silos, dryers))).toEqual(["p1", "p2", "m1"]);
+    // Only the dryers every selected silo may go into are offered.
+    expect(ids(destinationsForAll(rules, [silos[0]!, silos[2]!], dryers))).toEqual(["d1"]);
+    expect(ids(destinationsForAll(rules, [silos[0]!], dryers))).toEqual(["d1", "d2"]);
   });
 });
